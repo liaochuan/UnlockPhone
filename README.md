@@ -1,15 +1,15 @@
 # UnlockPhone
 
-配套 [UnlockServer](../UnlockServer) 使用的 Android BLE 广播应用：手机按设定时段持续发送 BLE 广播，电脑端 `UnlockServer` 据此判断手机在附近，从而自动解锁 / 锁定 Windows。
+配套 [UnlockServer](https://github.com/liaochuan/UnlockServer) 使用的 Android BLE 广播应用：手机按设定时段持续发送 BLE 广播，电脑端 `UnlockServer` 据此判断手机在附近，从而自动解锁 / 锁定 Windows。
 
 - 应用名：**解锁广播**
 - 包名：`com.liaocl.unlockphone`
 - 版本：`1.0.1`（versionCode 2）
 - 支持系统：Android 8.0（API 26）及以上
-- 签名发布 APK：[`dist/UnlockPhone-1.0.1-arm64-v8a.apk`](dist/UnlockPhone-1.0.1-arm64-v8a.apk)（仅 `arm64-v8a`，`package.ps1` 构建）
-- 调试 APK（全部 ABI，供模拟器 / 测试）：[`dist/UnlockPhone-1.0.1-debug.apk`](dist/UnlockPhone-1.0.1-debug.apk)
+- 签名发布 APK：`dist/UnlockPhone-1.0.1-arm64-v8a.apk`（仅 `arm64-v8a`，`package.ps1` 构建）
+- 调试 APK（全部 ABI，供模拟器 / 测试）：`dist/UnlockPhone-1.0.1-debug.apk`
 
-> 本项目已初始化为 git 仓库（`main` 分支，无远端）；`UnlockServer` 位于上一级目录 `..\UnlockServer`，其兼容改动与修复在 `liaocl` 分支，详见下文「与 UnlockServer 配合」。
+> 本仓库：https://github.com/liaochuan/UnlockPhone（`main` 分支）；配套电脑端：[UnlockServer](https://github.com/liaochuan/UnlockServer)（`liaocl` 分支，含 `UnlockPhone` 兼容改动）。`dist/` 已在 `.gitignore` 忽略、不随仓库发布，APK 需在本地构建生成，详见下文「安装与使用」。
 
 ## 功能
 
@@ -31,21 +31,20 @@
 
 ### 1. 电脑端
 
-`UnlockServer.Wpf` 需要包含本次 `UnlockPhone` 兼容改动（已应用到 `E:\Code\windows\UnlockServer` 工作区）：
+`UnlockServer.Wpf` 需要包含本次 `UnlockPhone` 兼容改动（已在 [liaochuan/UnlockServer](https://github.com/liaochuan/UnlockServer) 的 `liaocl` 分支提供）：
 
-- 新增 `UnlockServer.Wpf/Services/UnlockPhoneAdvertisement.cs`；
-- `BluetoothService.AdvWatcher_Received` 识别载荷并改用虚拟地址 / `UnlockPhone-XXXX` 名称；
-- 回归测试与 README 修改点清单同步更新。
+- 新增 [`UnlockServer.Wpf/Services/UnlockPhoneAdvertisement.cs`](https://github.com/liaochuan/UnlockServer/blob/liaocl/UnlockServer.Wpf/Services/UnlockPhoneAdvertisement.cs)；
+- [`UnlockServer.Wpf/Services/BluetoothService.cs`](https://github.com/liaochuan/UnlockServer/blob/liaocl/UnlockServer.Wpf/Services/BluetoothService.cs) 的 `AdvWatcher_Received` 识别载荷并改用虚拟地址 / `UnlockPhone-XXXX` 名称；
+- 回归测试与 `README.md` 修改点清单同步更新。
 
-重新构建（不提交）：
+以下命令在 `UnlockServer` 仓库根目录执行（未克隆时先 `git clone https://github.com/liaochuan/UnlockServer.git` 并 `cd UnlockServer`）：
 
 ```powershell
-cd ..\UnlockServer
 powershell -ExecutionPolicy Bypass -File scripts\build-wpf.ps1 -Configuration Release
 ```
 
-产物：`..\UnlockServer\UnlockServer.Wpf\bin\Release\UnlockServer.exe`。  
-若要重新生成便携 zip，使用 `scripts\package-portable.ps1`；仓库现有 `dist\UnlockServer-2.4.1.0-portable.zip` 是改动前的旧包，**不包含**本次兼容代码。
+产物：`UnlockServer.Wpf\bin\Release\UnlockServer.exe`。  
+若要重新生成便携 zip，使用 `scripts\package-portable.ps1`；本地 `dist\UnlockServer-2.4.1.0-portable.zip`（`dist/` 不入库）是改动前的旧包，**不包含**本次兼容代码。
 
 ### 2. 手机端
 
@@ -123,10 +122,11 @@ Android 端通过 `BluetoothLeAdvertiser.startAdvertisingSet` 发送传统（leg
 
 ## 构建与测试
 
-环境：JDK 17+（打包脚本使用 `package.local.json` 中的 `E:\Code\SDK\jdk\corretto-17.0.17`；直接跑 `gradlew.bat` 时使用当前 `JAVA_HOME`，本机为 Corretto 21）、Android SDK（`E:\Code\SDK\android`，`local.properties` 只记录 `sdk.dir`）、Gradle 9.7.1 wrapper、AGP 9.4.1、Kotlin 2.4.20（AGP 内置）、compileSdk 37 / targetSdk 36 / minSdk 26。
+环境：JDK 17+（打包脚本使用 `package.local.json` 中 `javaHome` 指定的 JDK，本机为 `E:\Code\SDK\jdk\corretto-17.0.17`；直接跑 `gradlew.bat` 时使用当前 `JAVA_HOME`，本机为 Corretto 21）、Android SDK（`package.local.json` 的 `androidHome`，本机为 `E:\Code\SDK\android`；`local.properties` 只记录 `sdk.dir`）、Gradle 9.7.1 wrapper、AGP 9.4.1、Kotlin 2.4.20（AGP 内置）、compileSdk 37 / targetSdk 36 / minSdk 26。
+
+在 `UnlockPhone` 仓库根目录执行：
 
 ```powershell
-cd E:\Code\windows\UnlockPhone
 .\gradlew.bat testDebugUnitTest assembleDebug lintDebug --console=plain
 ```
 
@@ -136,10 +136,9 @@ cd E:\Code\windows\UnlockPhone
 
 ### 签名打包（release，默认仅 arm64-v8a）
 
-统一使用根目录 `package.ps1`（完整约定见 `AGENTS.md`）：
+统一使用仓库根目录 `package.ps1`（完整约定见 `AGENTS.md`），在 `UnlockPhone` 仓库根目录执行：
 
 ```powershell
-cd E:\Code\windows\UnlockPhone
 .\package.ps1                 # 单测 + 签名 release（arm64-v8a）+ 验签 + 复制到 dist
 .\package.ps1 -SkipTests      # 跳过单测
 .\package.ps1 -Clean          # 先 clean 再打包
@@ -154,10 +153,9 @@ cd E:\Code\windows\UnlockPhone
 - 签名与产物：使用 build-tools 的 `apksigner verify` 验签；产物为 `dist\UnlockPhone-<versionName>-<abi>.apk`，默认 `dist\UnlockPhone-1.0.1-arm64-v8a.apk`。脚本输出 APK 路径、版本、ABI、大小、SHA256。
 - 直接执行 `.\gradlew.bat :app:assembleRelease` 且未设置 `RELEASE_*` 环境变量时，会生成未签名的 `app-release-unsigned.apk`；正式打包请用 `package.ps1`。
 
-`UnlockServer` 侧验证：
+`UnlockServer` 侧验证（在 `UnlockServer` 仓库根目录执行）：
 
 ```powershell
-cd E:\Code\windows\UnlockServer
 dotnet run --project tests\UnlockServer.RegressionTests -c Debug
 powershell -ExecutionPolicy Bypass -File scripts\build-wpf.ps1 -Configuration Release
 ```
