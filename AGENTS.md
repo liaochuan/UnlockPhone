@@ -7,7 +7,7 @@
 - 应用名：**解锁广播**；包名：`com.liaocl.unlockphone`
 - 类型：原生 Android 应用（Kotlin + Jetpack Compose + Material 3）
 - 作用：手机持续发送 BLE 广播（Manufacturer Data `USP1` + 虚拟地址），配合 `../UnlockServer` 的兼容版本做 Windows 在场检测与自动解锁
-- 版本号来源：`app/build.gradle.kts` 顶部的 `appVersionCode` 与 `appVersionNameValue`（当前 `1` / `1.0.0`）；打包脚本从该文件解析，不写死版本号
+- 版本号来源：`app/build.gradle.kts` 顶部的 `appVersionCode` 与 `appVersionNameValue`（当前 `2` / `1.0.1`）；打包脚本从该文件解析，不写死版本号
 - 产物目录：`dist/`（已在 `.gitignore` 忽略）
 
 ## 技术栈与工具链
@@ -38,7 +38,7 @@
 在项目根目录执行：
 
 ```powershell
-# JVM 单元测试（31 个）
+# JVM 单元测试（35 个）
 .\gradlew.bat :app:testDebugUnitTest --console=plain
 
 # Debug APK（全部 ABI，供模拟器 / 测试）
@@ -51,7 +51,7 @@
 .\gradlew.bat :app:assembleRelease --console=plain
 ```
 
-- Debug APK：`app\build\outputs\apk\debug\app-debug.apk`（历史上复制到 `dist/UnlockPhone-1.0.0-debug.apk`）
+- Debug APK：`app\build\outputs\apk\debug\app-debug.apk`（历史上复制到 `dist/UnlockPhone-1.0.1-debug.apk`）
 - Release APK：`app\build\outputs\apk\release\app-release.apk`（签名配置齐全时）或 `app-release-unsigned.apk`（未签名）
 
 ## 打包（签名 release，默认仅 arm64-v8a）
@@ -67,7 +67,7 @@
 .\package.ps1 -ConfigFile D:\secure\unlockphone-package.json
 ```
 
-- 输出：`dist\UnlockPhone-<versionName>-<abi>.apk`；默认 `dist\UnlockPhone-1.0.0-arm64-v8a.apk`
+- 输出：`dist\UnlockPhone-<versionName>-<abi>.apk`；默认 `dist\UnlockPhone-1.0.1-arm64-v8a.apk`
 - 配置：默认读取根目录 `package.local.json`，模板见 `package.local.json.example`
   - 必填字段：`androidHome`、`javaHome`、`storeFile`、`keyAlias`、`storePassword`、`keyPassword`
   - 可选字段：`storeType`（默认 `PKCS12`；当前密钥库为 PKCS12）
@@ -106,6 +106,7 @@
 
 - `UnlockServer` 依赖 `USP1` + 6 字节虚拟地址（Company ID `0xFFFF`、前缀 `02:55:4C`）与 `UnlockPhone-XXXX` 命名规则；改协议必须同步改 `../UnlockServer/UnlockServer.Wpf/Services/UnlockPhoneAdvertisement.cs`、回归测试与 `UnlockServer/README.md`。
 - 不要缓存 `BluetoothLeAdvertiser` 实例（蓝牙关闭时为 null，重新打开后必须现取）。
+- 广播档位映射必须走 `BroadcastTuning`：省电 = `INTERVAL_HIGH`(1600，约 1 秒)、均衡 = `INTERVAL_MEDIUM`(400，约 250 毫秒)、灵敏 = `INTERVAL_LOW`(160，约 100 毫秒)；三档发射功率统一 `TX_POWER_HIGH`(+1 dBm)。不要把省电改回低发射功率（-15 dBm 实测 RSSI 约 -73 ~ -80 dBm；UnlockServer 首次判定用 -70 dBm，首次判离后重新进入需约 -66 dBm，会显示“不在附近”），也不要按字面把 `INTERVAL_LOW` 当成低频。
 - 未授予精确闹钟权限时的时段外待机降级不能声称可拉起被系统清理的前台服务；相关文案需与实现一致。
 - 时间段引擎为纯函数（`ScheduleEngine`），修改后必须补 / 跑 JVM 单测（含夏令时 / 回拨）。
 - 修改 UI、Service、通知、权限、签名、ABI 后至少运行：`:app:testDebugUnitTest`、`:app:assembleDebug`、`:app:lintDebug`；签名 / ABI 改动必须运行 `.\package.ps1 -Clean` 并记录输出。
@@ -117,4 +118,4 @@
 - Release 仅 `arm64-v8a`；32 位设备与 x86 模拟器请用 Debug 或临时 `-Abi` 构建。
 - `app/build.gradle.kts` 未启用代码混淆（`isMinifyEnabled = false`）。
 - 真机 BLE 广播与 Windows `UnlockServer` 的端到端联调、各厂商后台保活 / Doze / 开机恢复仍需实机验证，详见 `README.md`。
-- 项目当前不是 git 仓库；若之后纳入版本控制，先确认 `.gitignore` 已覆盖 `package.local.json`、`local.properties`、`dist/`、`*.apk`、`*.jks`、`*.keystore`、`*.p12`、`*.pfx`、`*.bks`、`*.key`、`build/`。
+- 项目已初始化为 git 仓库（`main` 分支，无远端）；提交前确认 `.gitignore` 已覆盖 `.worktree/`、`package.local.json`、`local.properties`、`dist/`、`docs/superpowers/`、`*.apk`、`*.jks`、`*.keystore`、`*.p12`、`*.pfx`、`*.bks`、`*.key`、`build/`。

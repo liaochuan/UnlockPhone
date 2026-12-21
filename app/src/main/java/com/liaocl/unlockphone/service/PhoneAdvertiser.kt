@@ -10,6 +10,7 @@ import android.bluetooth.le.BluetoothLeAdvertiser
 import android.content.Context
 import com.liaocl.unlockphone.core.AdvertisingPayload
 import com.liaocl.unlockphone.core.AppSettings
+import com.liaocl.unlockphone.core.BroadcastTuning
 import com.liaocl.unlockphone.core.PowerMode
 
 /**
@@ -68,8 +69,8 @@ class PhoneAdvertiser(
             .setConnectable(false)
             .setScannable(false)
             .setIncludeTxPower(false)
-            .setInterval(settings.powerMode.toInterval())
-            .setTxPowerLevel(settings.powerMode.toTxPowerLevel())
+            .setInterval(BroadcastTuning.intervalUnits(settings.powerMode))
+            .setTxPowerLevel(BroadcastTuning.txPowerLevel(settings.powerMode))
             .build()
 
         val newCallback = object : AdvertisingSetCallback() {
@@ -141,16 +142,4 @@ class PhoneAdvertiser(
         AdvertisingSetCallback.ADVERTISE_FAILED_FEATURE_UNSUPPORTED -> "此设备不支持 BLE 广播"
         else -> "广播启动失败（错误码 $status）"
     }
-}
-
-private fun PowerMode.toInterval(): Int = when (this) {
-    PowerMode.LOW_POWER -> AdvertisingSetParameters.INTERVAL_LOW
-    PowerMode.BALANCED -> AdvertisingSetParameters.INTERVAL_MEDIUM
-    PowerMode.LOW_LATENCY -> AdvertisingSetParameters.INTERVAL_HIGH
-}
-
-private fun PowerMode.toTxPowerLevel(): Int = when (this) {
-    PowerMode.LOW_POWER -> AdvertisingSetParameters.TX_POWER_LOW
-    PowerMode.BALANCED -> AdvertisingSetParameters.TX_POWER_MEDIUM
-    PowerMode.LOW_LATENCY -> AdvertisingSetParameters.TX_POWER_HIGH
 }

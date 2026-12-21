@@ -4,12 +4,12 @@
 
 - 应用名：**解锁广播**
 - 包名：`com.liaocl.unlockphone`
-- 版本：`1.0.0`（versionCode 1）
+- 版本：`1.0.1`（versionCode 2）
 - 支持系统：Android 8.0（API 26）及以上
-- 签名发布 APK：[`dist/UnlockPhone-1.0.0-arm64-v8a.apk`](dist/UnlockPhone-1.0.0-arm64-v8a.apk)（仅 `arm64-v8a`，`package.ps1` 构建）
-- 调试 APK（全部 ABI，供模拟器 / 测试）：[`dist/UnlockPhone-1.0.0-debug.apk`](dist/UnlockPhone-1.0.0-debug.apk)
+- 签名发布 APK：[`dist/UnlockPhone-1.0.1-arm64-v8a.apk`](dist/UnlockPhone-1.0.1-arm64-v8a.apk)（仅 `arm64-v8a`，`package.ps1` 构建）
+- 调试 APK（全部 ABI，供模拟器 / 测试）：[`dist/UnlockPhone-1.0.1-debug.apk`](dist/UnlockPhone-1.0.1-debug.apk)
 
-> 本项目不是 git 仓库；`UnlockServer` 位于上一级目录 `..\UnlockServer`，其兼容改动仍在工作区中未提交，详见下文「与 UnlockServer 配合」。
+> 本项目已初始化为 git 仓库（`main` 分支，无远端）；`UnlockServer` 位于上一级目录 `..\UnlockServer`，其兼容改动与修复在 `liaocl` 分支，详见下文「与 UnlockServer 配合」。
 
 ## 功能
 
@@ -22,7 +22,7 @@
   - 支持跨午夜（如周五 22:00–次日 07:00）；
   - 开始与结束相同表示所选日期全天（00:00–24:00）。
 - **电量考虑**：
-  - 三档功耗：省电（约 1 秒/次、低功率，默认）/ 均衡（约 250 毫秒/次、中功率）/ 灵敏（约 100 毫秒/次、高功率）；
+  - 三档仅广播频率不同：省电（约 1 秒/次，默认，最省电）/ 均衡（约 250 毫秒/次）/ 灵敏（约 100 毫秒/次，最耗电）；三档发射功率统一为高（+1 dBm），避免低功率导致 RSSI 低于 UnlockServer 阈值而被判为“不在附近”；
   - 广播不连接、不带设备名、不带 TX Power，降低空中包长度；
   - 时间段外不广播；授予精确闹钟权限后还会停止前台服务，只保留切换闹钟。
 - **中文界面**：状态卡、虚拟地址复制、权限申请与提示、精确闹钟 / 电池优化 / 通知提示、使用说明。
@@ -49,7 +49,7 @@ powershell -ExecutionPolicy Bypass -File scripts\build-wpf.ps1 -Configuration Re
 
 ### 2. 手机端
 
-1. 安装 `dist/UnlockPhone-1.0.0-arm64-v8a.apk`（arm64 真机，签名 release；`adb install -r dist\UnlockPhone-1.0.0-arm64-v8a.apk`，或传到手机手动安装并允许安装未知来源应用）。模拟器或非 arm64 设备请用 `dist/UnlockPhone-1.0.0-debug.apk`。
+1. 安装 `dist/UnlockPhone-1.0.1-arm64-v8a.apk`（arm64 真机，签名 release；`adb install -r dist\UnlockPhone-1.0.1-arm64-v8a.apk`，或传到手机手动安装并允许安装未知来源应用）。模拟器或非 arm64 设备请用 `dist/UnlockPhone-1.0.1-debug.apk`。
 2. 打开「解锁广播」，按提示授予「附近设备」（Android 12+）与通知权限。
 3. 按需选择「全天广播」或「按时间段」，配置时间段与功耗档位。
 4. 打开「启用解锁广播」。状态卡显示「正在广播」，并给出：
@@ -92,9 +92,11 @@ Android 端通过 `BluetoothLeAdvertiser.startAdvertisingSet` 发送传统（leg
 
 | 档位 | 广播间隔（约） | 发射功率 | 适用 |
 |---|---|---|---|
-| 省电（默认） | 1 秒 | 低 | 日常使用；UnlockServer 默认 8 秒信号新鲜窗口足够 |
-| 均衡 | 250 毫秒 | 中 | 觉得解锁反应偏慢 |
-| 灵敏 | 100 毫秒 | 高 | 需要最快解锁响应，耗电最高 |
+| 省电（默认） | 1 秒 | 高（固定 +1 dBm） | 日常使用，最省电；UnlockServer 默认 8 秒信号窗口足够 |
+| 均衡 | 250 毫秒 | 高（固定 +1 dBm） | 觉得解锁反应偏慢 |
+| 灵敏 | 100 毫秒 | 高（固定 +1 dBm） | 需要最快解锁响应，耗电最高 |
+
+> 三档只改变广播频率，发射功率统一使用 Android `TX_POWER_HIGH`（+1 dBm）。不要改回低发射功率：实测 -15 dBm 时 RSSI 只有约 -73 ~ -80 dBm，而 UnlockServer 默认阈值 -70 dBm，首次判为不在范围后重新进入需约 -66 dBm（-70 + 4 dB 滞后），会被判“不在附近”。
 
 调度与前台服务：
 
@@ -130,7 +132,7 @@ cd E:\Code\windows\UnlockPhone
 
 - 单元测试报告：`app\build\reports\tests\testDebugUnitTest\index.html`
 - Lint 报告：`app\build\reports\lint-results-debug.html`
-- 调试 APK：`app\build\outputs\apk\debug\app-debug.apk`（全部 ABI；复制到 `dist/UnlockPhone-1.0.0-debug.apk`）
+- 调试 APK：`app\build\outputs\apk\debug\app-debug.apk`（全部 ABI；复制到 `dist/UnlockPhone-1.0.1-debug.apk`）
 
 ### 签名打包（release，默认仅 arm64-v8a）
 
@@ -149,7 +151,7 @@ cd E:\Code\windows\UnlockPhone
 - 字段：`androidHome`、`javaHome`、`storeFile`、`keyAlias`、`storePassword`、`keyPassword`；可选 `storeType`（默认 `PKCS12`，当前密钥库为 PKCS12）。
 - 脚本设置 `JAVA_HOME` / `ANDROID_HOME` 和 Gradle 签名环境变量（`RELEASE_STORE_FILE`、`RELEASE_STORE_PASSWORD`、`RELEASE_KEY_ALIAS`、`RELEASE_KEY_PASSWORD`、`RELEASE_STORE_TYPE`），口令不会打印或出现在命令行参数中。
 - ABI 策略：release 默认只含 `arm64-v8a`（`app/build.gradle.kts` 的 `ndk.abiFilters` + `-PabiFilter`）；debug 保留全部 ABI。脚本会检查 APK 内 `lib/` 的 ABI 集合必须与请求完全一致，否则失败。
-- 签名与产物：使用 build-tools 的 `apksigner verify` 验签；产物为 `dist\UnlockPhone-<versionName>-<abi>.apk`，默认 `dist\UnlockPhone-1.0.0-arm64-v8a.apk`。脚本输出 APK 路径、版本、ABI、大小、SHA256。
+- 签名与产物：使用 build-tools 的 `apksigner verify` 验签；产物为 `dist\UnlockPhone-<versionName>-<abi>.apk`，默认 `dist\UnlockPhone-1.0.1-arm64-v8a.apk`。脚本输出 APK 路径、版本、ABI、大小、SHA256。
 - 直接执行 `.\gradlew.bat :app:assembleRelease` 且未设置 `RELEASE_*` 环境变量时，会生成未签名的 `app-release-unsigned.apk`；正式打包请用 `package.ps1`。
 
 `UnlockServer` 侧验证：
@@ -162,8 +164,9 @@ powershell -ExecutionPolicy Bypass -File scripts\build-wpf.ps1 -Configuration Re
 
 ## 已执行验证（2026-12-21）
 
-- `UnlockPhone`：`testDebugUnitTest assembleDebug lintDebug` 通过；31 个 JVM 单元测试全部通过（`AdvertisingPayloadTest` 6 个、`ScheduleEngineTest` 21 个含夏令时跳变 / 回拨、`SettingsCodecTest` 4 个）；Lint 0 error、5 个非阻塞 warning（targetSdk 非最新；有更新版 Gradle、Kotlin、org.json；Lint 建议把 adaptive icon 从 `mipmap-anydpi-v26` 移到 `mipmap-anydpi`，但实测移动后 AAPT 报 `mipmap/ic_launcher not found`，因此保留 `-v26`）。
-- `UnlockServer`：回归测试全部通过（32 个 `PASS`，含 2 个新增 UnlockPhone 解析用例）；`scripts\build-wpf.ps1 -Configuration Release` 构建成功。
+- `UnlockPhone`：`testDebugUnitTest assembleDebug lintDebug` 通过；35 个 JVM 单元测试全部通过（`AdvertisingPayloadTest` 6 个、`BroadcastTuningTest` 4 个锁定三档间隔与统一高发射功率、`ScheduleEngineTest` 21 个含夏令时跳变 / 回拨、`SettingsCodecTest` 4 个）；Lint 0 error（仅剩 targetSdk 非最新 / 有更新版 Gradle、Kotlin / Lint 建议把 adaptive icon 从 `mipmap-anydpi-v26` 移到 `mipmap-anydpi` 等非阻塞 warning；实测移动后 AAPT 报 `mipmap/ic_launcher not found`，因此保留 `-v26`）。
+- `UnlockServer`：回归测试全部通过（36 个 `PASS`，含 UnlockPhone 解析与设备列表置顶 / 搜索用例）；`scripts\build-wpf.ps1 -Configuration Release` 构建成功。
+- 省电档 RSSI 修复真机验证（Android 12 真机，同时连接手环与蓝牙耳机）：修复前省电档实测 RSSI -73 ~ -80 dBm；安装 1.0.1 后同一位置省电档首次 15 秒收到 9 个广播，RSSI -60 ~ -65 dBm；最终发布包复测 12 秒收到 8 个广播，RSSI -63 ~ -70 dBm（多数 -63 ~ -68 dBm）。UnlockServer 首次判定用 -70 dBm，判离后重新进入需约 -66 dBm（-70 + 4 dB 滞后）；实测多数样本高于该线，但个别样本仍可能接近 / 低于 -66 dBm，受距离、遮挡与机型天线影响。
 - Android 模拟器冒烟验证（AVD `Medium_Phone`，Android 17 / API 37.1，x86_64，`-wipe-data` 冷启动；仅验证应用运行时，不代表真机 BLE 行为）：
   - APK 安装与冷启动成功，Compose 首页、按时间段页、添加时间段弹窗渲染正常（浅色、1080×2400，截图见本地 `build/emulator-*.png`）；
   - 打开总开关后 `BleBroadcastService` 以 `connectedDevice` 前台服务运行（`isForeground=true types=0x10`），界面显示「正在广播」；
@@ -172,12 +175,11 @@ powershell -ExecutionPolicy Bypass -File scripts\build-wpf.ps1 -Configuration Re
   - 通过调试版 `run-as` 写入 SharedPreferences 构造当前时段（周一 00:00–04:07）后，服务自动开始广播；04:07 精确闹钟触发后服务自动停止、广播结束并重排下一次闹钟到 12-28 00:00，界面同步显示「当前不在广播时段」；
   - 通过 `run-as` 构造时段（周一 04:09–04:11）后按 Home 并用 `am kill` 杀掉后台进程，04:09 精确闹钟成功从后台拉起前台服务并开始广播（系统日志 `Background started FGS: Allowed ... code=ALARM_MANAGER_WHILE_IDLE`）；
   - 前台广播时关闭再打开蓝牙：界面先变为「蓝牙未开启」，重新打开后自动重新获取广播器并恢复「正在广播」（日志出现新的 `StartAdvertisingSet`）。
-- **签名打包**：`.\package.ps1 -Clean` 成功：31 个单测通过、`:app:assembleRelease` 成功、`apksigner verify` 通过（v2 签名 `true`，1 个签名者，证书 DN `CN=mozhu`，证书 SHA-256 `e3e6bc94868efa3536241df6f0b27f9bca956455ef571d4ab82e87ec53851a7d`）；产物 `dist\UnlockPhone-1.0.0-arm64-v8a.apk`，12,584,358 字节，SHA256 `9E5C6583C12792BEF7FA9D43CF4F91FC9D11F8FE6B875222A87BA1716D2ECBC8`；`aapt2` 与 zip 列表确认 `native-code: 'arm64-v8a'` 且 `lib/` 仅 `arm64-v8a/libandroidx.graphics.path.so`。
-- **打包脚本回归**：从项目外目录调用、`-SkipTests` 重跑、缺失配置 / 非法 ABI / 错误 JSON 均退出码 1（错误 JSON 不回显配置内容）；脚本结束后环境变量恢复（原先存在则还原，原先不存在则清除）；`-Abi "arm64-v8a,x86_64"` 可构建并校验双 ABI；仅设置部分 `RELEASE_*` 环境变量时 Gradle 直接报签名配置不完整；未设置任何签名变量时 `:app:assembleRelease` 仍生成未签名 `arm64-v8a` APK；打包改动后重新运行 `testDebugUnitTest assembleDebug lintDebug` 通过（31 tests，lint 0 error / 5 warning），`dist\UnlockPhone-1.0.0-debug.apk` 已更新为全 ABI（4 个）debug APK。
-- **未验证**（需要真机 + Windows 联调）：
-  - 手机实际发送的 Manufacturer Data 能被 Windows `BluetoothLEAdvertisementWatcher` 收到并解析为 `UnlockPhone-XXXX`；
+- **签名打包**：`.\package.ps1 -Clean` 成功：35 个单测通过、`:app:assembleRelease` 成功、`apksigner verify` 通过（v2 签名 `true`，1 个签名者，证书 DN `CN=mozhu`，证书 SHA-256 `e3e6bc94868efa3536241df6f0b27f9bca956455ef571d4ab82e87ec53851a7d`）；产物 `dist\UnlockPhone-1.0.1-arm64-v8a.apk`，12,584,358 字节，SHA256 `13611E795FD0749ECDFDAA3816A0AA364317DE7F14C3E5DD42A6DB7D2544E081`；`aapt2` 与 zip 列表确认 `native-code: 'arm64-v8a'` 且 `lib/` 仅 `arm64-v8a/libandroidx.graphics.path.so`。调试包 `dist\UnlockPhone-1.0.1-debug.apk`，18,746,189 字节，SHA256 `69381434B8F29931A4FD6428DCD6A1FF3082182535279BC8650607D334D1CDD0`，含 4 个 ABI。
+- **打包脚本回归**：从项目外目录调用、`-SkipTests` 重跑、缺失配置 / 非法 ABI / 错误 JSON 均退出码 1（错误 JSON 不回显配置内容）；脚本结束后环境变量恢复（原先存在则还原，原先不存在则清除）；`-Abi "arm64-v8a,x86_64"` 可构建并校验双 ABI；仅设置部分 `RELEASE_*` 环境变量时 Gradle 直接报签名配置不完整；未设置任何签名变量时 `:app:assembleRelease` 仍生成未签名 `arm64-v8a` APK；打包改动后重新运行 `testDebugUnitTest assembleDebug lintDebug` 通过（35 tests，lint 0 error），`dist\UnlockPhone-1.0.1-debug.apk` 已更新为全 ABI（4 个）debug APK。
+- **未验证**：
+  - 其他厂商机型 / 不同距离与角度下的 RSSI 曲线，以及 UnlockServer 自动锁定与解锁的完整联动（已实测当前 Android 12 真机省电档 RSSI -63 ~ -70 dBm，多数 -63 ~ -68 dBm，多数高于判离后重新进入阈值 -66 dBm）；
   - 不同厂商手机的后台保活（MIUI / HyperOS、ColorOS、OriginOS 等）、Doze 下的时间段切换、开机恢复、系统精确闹钟授权页与电池优化流程；
-  - 真实 RSSI 曲线与 UnlockServer 阈值 / 延迟 / 自动锁定与解锁的联动；
   - 不同屏幕尺寸、系统字体与深色模式的实际观感。
 
 ## 已知限制与安全提示
@@ -186,7 +188,7 @@ powershell -ExecutionPolicy Bypass -File scripts\build-wpf.ps1 -Configuration Re
 - 虚拟地址不是手机真实蓝牙 MAC，不能连接，也不要勾选「保持连接」。
 - Windows 的 DeviceWatcher 可能把同一台手机另列为一条随机地址的未命名 / 真实名称设备；绑定和日常判断请认准 `UnlockPhone-XXXX` 与 `02:55:4C:` 前缀。
 - 虚拟地址只有 24 位随机熵（约 1677 万分之一碰撞概率），个人使用足够；不是安全令牌。
-- `dist\UnlockPhone-1.0.0-arm64-v8a.apk` 为签名 release（仅 arm64-v8a，密钥库使用本地 `package.local.json` 配置）；`dist\UnlockPhone-1.0.0-debug.apk` 为 debug 签名、含全部 ABI，仅适合模拟器 / 测试。`package.local.json` 含签名口令，已忽略，切勿提交或分享；一旦泄露，他人可用同一证书签名，需要更换密钥并重新签名发布。
+- `dist\UnlockPhone-1.0.1-arm64-v8a.apk` 为签名 release（仅 arm64-v8a，密钥库使用本地 `package.local.json` 配置）；`dist\UnlockPhone-1.0.1-debug.apk` 为 debug 签名、含全部 ABI，仅适合模拟器 / 测试。`package.local.json` 含签名口令，已忽略，切勿提交或分享；一旦泄露，他人可用同一证书签名，需要更换密钥并重新签名发布。
 - 未启用代码混淆（`isMinifyEnabled = false`）；release 签名使用 v2 方案（minSdk 26，无需 v1）。
 - 系统在深度休眠（Doze）下对 `setExactAndAllowWhileIdle` 有频率配额；若配置了间隔只有几分钟的密集时间段，连续切换可能被系统延后。
 - 选中「未授予精确闹钟权限」的待机降级时，通知会常驻且耗电略高于退出服务（蓝牙广播仍然按时段关闭）；服务被系统清理后，非精确闹钟无法从后台重新拉起广播，需重新打开应用。
@@ -201,7 +203,7 @@ UnlockPhone/
 │  ├─ ui/         Compose 主题、界面、时间段弹窗、格式化
 │  ├─ MainActivity.kt / UnlockPhoneApp.kt
 │  └─ ...
-├─ app/src/test/  JVM 单元测试（31 个）
+├─ app/src/test/  JVM 单元测试（35 个）
 ├─ docs/superpowers/  设计、计划、ledger（本地工作流产物，已忽略，不提交）
 ├─ dist/          签名 release APK（arm64-v8a）与调试 APK（全部 ABI）
 ├─ package.ps1    签名 release 打包脚本（默认 arm64-v8a）

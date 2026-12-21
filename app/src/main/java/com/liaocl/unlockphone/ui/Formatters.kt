@@ -50,7 +50,7 @@ internal fun powerModeTitle(mode: PowerMode): String = when (mode) {
 }
 
 internal fun powerModeSummary(mode: PowerMode): String = when (mode) {
-    PowerMode.LOW_POWER -> "约 1 秒广播一次 · 低发射功率，最省电"
-    PowerMode.BALANCED -> "约 250 毫秒广播一次 · 中等发射功率"
-    PowerMode.LOW_LATENCY -> "约 100 毫秒广播一次 · 高发射功率，响应最快也最耗电"
+    PowerMode.LOW_POWER -> "约 1 秒广播一次 · 最省电（三档发射功率相同）"
+    PowerMode.BALANCED -> "约 250 毫秒广播一次 · 均衡"
+    PowerMode.LOW_LATENCY -> "约 100 毫秒广播一次 · 响应最快，也最耗电"
 }

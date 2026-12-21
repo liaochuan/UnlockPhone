@@ -1,6 +1,7 @@
 .gradle/
 .kotlin/
 .idea/
+.worktree/
 build/
 app/build/
 dist/

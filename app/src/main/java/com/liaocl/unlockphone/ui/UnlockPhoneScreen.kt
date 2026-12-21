@@ -739,7 +739,7 @@ private fun PowerCard(
             fontWeight = FontWeight.SemiBold,
         )
         Text(
-            "广播越频繁、发射功率越高，解锁响应越灵敏，耗电也越多。",
+            "广播越频繁，解锁响应越灵敏，耗电也越多；三档发射功率相同，仅广播频率不同。",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -778,7 +778,7 @@ private fun PowerCard(
         }
         Spacer(Modifier.height(4.dp))
         Text(
-            "UnlockServer 默认 8 秒信号窗口下，省电档位（约 1 秒一次）已足够；觉得解锁反应偏慢时再切到均衡。",
+            "三档发射功率保持最高，尽量提高通过电脑端 RSSI 阈值的稳定性；省电档约 1 秒一次，最省电，觉得解锁反应偏慢时再切到均衡。",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
