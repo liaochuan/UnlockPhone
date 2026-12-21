@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">解锁广播</string>
+    <string name="notification_channel_name">广播状态</string>
+    <string name="notification_channel_description">显示解锁广播是否正在运行</string>
+</resources>

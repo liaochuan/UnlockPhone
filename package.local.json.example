@@ -1,0 +1,8 @@
+{
+  "androidHome": "C:\\path\\to\\Android\\Sdk",
+  "javaHome": "C:\\path\\to\\jdk-17",
+  "storeFile": "C:\\path\\to\\keystore",
+  "keyAlias": "yourAlias",
+  "storePassword": "yourStorePassword",
+  "keyPassword": "yourKeyPassword"
+}
