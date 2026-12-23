@@ -8,14 +8,14 @@ import android.bluetooth.le.AdvertisingSetCallback
 import android.bluetooth.le.AdvertisingSetParameters
 import android.bluetooth.le.BluetoothLeAdvertiser
 import android.content.Context
-import com.liaocl.unlockphone.core.AdvertisingPayload
-import com.liaocl.unlockphone.core.AppSettings
 import com.liaocl.unlockphone.core.BroadcastTuning
+import com.liaocl.unlockphone.core.PhoneBeaconProtocol
 import com.liaocl.unlockphone.core.PowerMode
 
 /**
  * 对 Android BluetoothLeAdvertiser 的薄封装：只做不可连接的 legacy BLE 广播。
- * 广播内容仅包含 Manufacturer Data（USP1 + 虚拟地址），不扫描、不连接。
+ * 广播内容仅包含 Manufacturer Data（Company ID + 22 字节 USP2 时间片载荷），
+ * 不包含设备名、发射功率或 v1 虚拟地址，不扫描、不连接。
  */
 class PhoneAdvertiser(
     context: Context,
@@ -25,8 +25,9 @@ class PhoneAdvertiser(
     private val appContext = context.applicationContext
 
     private var callback: AdvertisingSetCallback? = null
-    private var activeMac: String? = null
+    private var activePayload: ByteArray? = null
     private var activePowerMode: PowerMode? = null
+    private var activeSlot: Long? = null
 
     /**
      * 每次现取广播器：Android 在蓝牙关闭时会让 getBluetoothLeAdvertiser() 返回 null，
@@ -39,15 +40,17 @@ class PhoneAdvertiser(
     var isAdvertising: Boolean = false
         private set
 
-    /** 当前是否正以与 [settings] 完全一致的地址和功耗档位广播。 */
-    fun isAdvertisingFor(settings: AppSettings): Boolean =
-        isAdvertising && activeMac == settings.virtualMac && activePowerMode == settings.powerMode
+    /** 当前是否正以与 [payload]、[powerMode]、[slot] 完全一致的载荷和档位广播。 */
+    fun isAdvertisingFor(payload: ByteArray, powerMode: PowerMode, slot: Long): Boolean =
+        isAdvertising &&
+            activePowerMode == powerMode &&
+            activeSlot == slot &&
+            activePayload?.contentEquals(payload) == true
 
     @SuppressLint("MissingPermission") // 调用方 BleBroadcastService 已检查 BLUETOOTH_ADVERTISE / CONNECT。
-    fun start(settings: AppSettings) {
-        val mac = settings.virtualMac
-        if (!AdvertisingPayload.isValidVirtualMac(mac)) {
-            onError("虚拟地址无效")
+    fun start(payload: ByteArray, powerMode: PowerMode, slot: Long) {
+        if (!isValidPayload(payload)) {
+            onError("广播载荷无效")
             return
         }
         val advertiser = currentAdvertiser()
@@ -58,34 +61,32 @@ class PhoneAdvertiser(
         stop()
 
         val advertiseData = AdvertiseData.Builder()
-            .addManufacturerData(AdvertisingPayload.COMPANY_ID, AdvertisingPayload.manufacturerData(mac))
-            .setIncludeTxPowerLevel(false)
-            .build()
-        val scanResponse = AdvertiseData.Builder()
+            .addManufacturerData(PhoneBeaconProtocol.COMPANY_ID, payload)
             .setIncludeDeviceName(false)
+            .setIncludeTxPowerLevel(false)
             .build()
         val parameters = AdvertisingSetParameters.Builder()
             .setLegacyMode(true)
             .setConnectable(false)
             .setScannable(false)
             .setIncludeTxPower(false)
-            .setInterval(BroadcastTuning.intervalUnits(settings.powerMode))
-            .setTxPowerLevel(BroadcastTuning.txPowerLevel(settings.powerMode))
+            .setInterval(BroadcastTuning.intervalUnits(powerMode))
+            .setTxPowerLevel(BroadcastTuning.txPowerLevel(powerMode))
             .build()
 
+        val payloadSnapshot = payload.copyOf()
         val newCallback = object : AdvertisingSetCallback() {
             override fun onAdvertisingSetStarted(advertisingSet: AdvertisingSet?, txPower: Int, status: Int) {
                 if (callback !== this) return
                 if (status == AdvertisingSetCallback.ADVERTISE_SUCCESS) {
                     isAdvertising = true
-                    activeMac = mac
-                    activePowerMode = settings.powerMode
+                    activePayload = payloadSnapshot
+                    activePowerMode = powerMode
+                    activeSlot = slot
                     onAdvertisingChanged(true)
                 } else {
                     callback = null
-                    isAdvertising = false
-                    activeMac = null
-                    activePowerMode = null
+                    clearActive()
                     onError(describeError(status))
                     onAdvertisingChanged(false)
                 }
@@ -95,16 +96,14 @@ class PhoneAdvertiser(
                 // 只有当前实例的意外停止才上报；主动 stop() 已先解除 callback。
                 if (callback !== this) return
                 callback = null
-                isAdvertising = false
-                activeMac = null
-                activePowerMode = null
+                clearActive()
                 onAdvertisingChanged(false)
             }
         }
 
         callback = newCallback
         try {
-            advertiser.startAdvertisingSet(parameters, advertiseData, scanResponse, null, null, newCallback)
+            advertiser.startAdvertisingSet(parameters, advertiseData, null, null, null, newCallback)
         } catch (e: SecurityException) {
             failStart(newCallback, "缺少蓝牙广播权限")
         } catch (e: Exception) {
@@ -117,20 +116,27 @@ class PhoneAdvertiser(
     fun stop() {
         val current = callback
         callback = null
-        isAdvertising = false
-        activeMac = null
-        activePowerMode = null
+        clearActive()
         if (current != null) {
             runCatching { currentAdvertiser()?.stopAdvertisingSet(current) }
         }
     }
 
+    private fun clearActive() {
+        isAdvertising = false
+        activePayload = null
+        activePowerMode = null
+        activeSlot = null
+    }
+
+    private fun isValidPayload(payload: ByteArray): Boolean =
+        payload.size == PhoneBeaconProtocol.PAYLOAD_LENGTH &&
+            payload.copyOfRange(0, PhoneBeaconProtocol.MAGIC.size).contentEquals(PhoneBeaconProtocol.MAGIC)
+
     private fun failStart(failed: AdvertisingSetCallback, message: String) {
         if (callback !== failed) return
         callback = null
-        isAdvertising = false
-        activeMac = null
-        activePowerMode = null
+        clearActive()
         onError(message)
     }
 

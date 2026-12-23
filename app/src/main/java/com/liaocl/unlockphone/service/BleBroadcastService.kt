@@ -18,9 +18,11 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import com.liaocl.unlockphone.MainActivity
 import com.liaocl.unlockphone.R
-import com.liaocl.unlockphone.core.AdvertisingPayload
 import com.liaocl.unlockphone.core.AppSettings
+import com.liaocl.unlockphone.core.BeaconKeyStore
 import com.liaocl.unlockphone.core.BroadcastMode
+import com.liaocl.unlockphone.core.PhoneBeaconProtocol
+import com.liaocl.unlockphone.core.PowerMode
 import com.liaocl.unlockphone.core.ScheduleEngine
 import com.liaocl.unlockphone.core.SettingsStore
 import kotlinx.coroutines.CoroutineScope
@@ -35,9 +37,10 @@ import kotlinx.coroutines.launch
 /**
  * 唯一持有 BLE 广播的前台服务（connectedDevice 类型）。
  *
- * - 只在“已启用 + 有权限 + 当前处于广播时段”时保持运行；
+ * - 只在“已启用 + 已配对（有密钥） + 有权限 + 当前处于广播时段”时保持运行；
  * - 时段外、用户关闭或权限被撤销时停止广播并 stopSelf，由闹钟在下一个边界唤醒；
- * - 每 10 秒看门狗校准一次：蓝牙打开后自动开始，广播意外停止后自动重启。
+ * - 每 5 秒时间片切换时刷新 USP2 载荷，每 10 秒看门狗校准一次：
+ *   蓝牙打开后自动开始，广播意外停止或漏刷新后自动补启。
  */
 class BleBroadcastService : Service() {
 
@@ -45,6 +48,9 @@ class BleBroadcastService : Service() {
 
     private lateinit var advertiser: PhoneAdvertiser
     private var tickerJob: Job? = null
+    private var slotJob: Job? = null
+    private var activeSlot: Long? = null
+    private var activePowerMode: PowerMode? = null
     private var bluetoothReceiver: BroadcastReceiver? = null
     private var lastError: String? = null
     private var lastStartAttemptElapsed = 0L
@@ -54,6 +60,8 @@ class BleBroadcastService : Service() {
     override fun onCreate() {
         super.onCreate()
         SettingsStore.init(this)
+        // 密钥通常已由界面确保存在；服务创建时也尽力补建。广播前只用 loadOrNull，失败则关闭广播不回退 v1。
+        runCatching { BeaconKeyStore.ensureKey(applicationContext) }
         createNotificationChannel()
 
         advertiser = PhoneAdvertiser(
@@ -113,35 +121,31 @@ class BleBroadcastService : Service() {
 
     override fun onDestroy() {
         destroyed = true
+        cancelSlotRefresh()
         runCatching { advertiser.stop() }
         tickerJob?.cancel()
         bluetoothReceiver?.let { receiver -> runCatching { unregisterReceiver(receiver) } }
         bluetoothReceiver = null
         scope.cancel()
-        val error = lastError
-        if (error == null) {
-            BroadcastRuntime.markStopped("广播已停止")
-        } else {
-            // 保留启动失败原因（例如前台服务被系统拒绝），避免被 onDestroy 的“已停止”覆盖。
-            BroadcastRuntime.update {
-                it.copy(serviceRunning = false, advertising = false, message = "启动失败", lastError = error)
-            }
-        }
+        // Coordinator 可能已写入“未配对/已关闭/不在时段”等终态；保留它，避免异步 onDestroy 覆盖错误状态。
+        BroadcastRuntime.setStatus(
+            BroadcastRuntime.resolveOnDestroy(BroadcastRuntime.status.value, lastError),
+        )
         super.onDestroy()
     }
 
-    /** 所有调用都在主线程（ticker、广播回调、蓝牙状态广播）顺序执行。 */
+    /** 所有调用都在主线程（ticker、slot 刷新、广播回调、蓝牙状态广播）顺序执行。 */
     private fun reconcile() {
         if (destroyed) return
         val settings = SettingsStore.current()
 
         if (!settings.enabled || !AppPermissions.hasBluetoothPermissions(this)) {
-            advertiser.stop()
+            stopAdvertising()
             stopSelf()
             return
         }
         if (!ScheduleEngine.isActiveNow(settings)) {
-            advertiser.stop()
+            stopAdvertising()
             // 没有精确闹钟权限时，时段外保持前台服务待机（完全不广播），
             // 由服务内定时校准和（可能延迟的）非精确闹钟负责开始 / 停止。
             if (shouldWaitOutsideWindow(settings)) {
@@ -157,7 +161,7 @@ class BleBroadcastService : Service() {
         }
 
         if (!AppPermissions.isBluetoothEnabled(this)) {
-            advertiser.stop()
+            stopAdvertising()
             lastError = null
             updateNotification("蓝牙未开启，等待蓝牙打开")
             BroadcastRuntime.update {
@@ -166,34 +170,132 @@ class BleBroadcastService : Service() {
             return
         }
 
-        if (advertiser.isAdvertisingFor(settings)) {
+        val key = BeaconKeyStore.loadOrNull(this)
+        if (key == null) {
+            // 失败关闭：没有配对密钥时绝不回退到 v1 广播。
+            stopAdvertising()
+            lastStartAttemptElapsed = 0L
+            lastError = KEY_MISSING_ERROR
+            updateNotification("广播失败：未配对或缺少配对密钥")
+            BroadcastRuntime.update {
+                it.copy(
+                    serviceRunning = true,
+                    advertising = false,
+                    message = "未配对",
+                    lastError = lastError,
+                )
+            }
+            return
+        }
+
+        val now = System.currentTimeMillis()
+        val slot = PhoneBeaconProtocol.slotAt(now)
+        val payload = PhoneBeaconProtocol.payload(key, slot)
+        val powerMode = settings.powerMode
+
+        if (advertiser.isAdvertisingFor(payload, powerMode, slot)) {
             lastError = null
-            updateNotification("正在广播 · ${AdvertisingPayload.displayName(settings.virtualMac)}")
+            activeSlot = slot
+            activePowerMode = powerMode
+            updateNotification("正在广播")
             BroadcastRuntime.update {
                 it.copy(serviceRunning = true, advertising = true, message = "正在广播", lastError = null)
             }
+            ensureSlotRefreshJob()
             return
         }
 
         val elapsed = SystemClock.elapsedRealtime()
         if (advertiser.isAdvertising) {
-            // 广播地址或功耗档位变化：不受重试间隔限制，立即用新配置重启。
+            // 广播档位、密钥或（看门狗补漏时）时间片变化：不受重试间隔限制，立即用新配置重启。
             lastStartAttemptElapsed = elapsed
             lastError = null
-            updateNotification("正在应用新的广播设置…")
-            BroadcastRuntime.update {
-                it.copy(serviceRunning = true, advertising = false, message = "正在应用新的广播设置", lastError = null)
+            if (activePowerMode != powerMode) {
+                updateNotification("正在应用新的广播设置…")
+                BroadcastRuntime.update {
+                    it.copy(serviceRunning = true, advertising = false, message = "正在应用新的广播设置", lastError = null)
+                }
             }
-            advertiser.start(settings)
+            activePowerMode = powerMode
+            activeSlot = slot
+            advertiser.start(payload, powerMode, slot)
             return
         }
         if (lastStartAttemptElapsed != 0L && elapsed - lastStartAttemptElapsed < START_RETRY_INTERVAL_MS) return
+        cancelSlotRefresh()
         lastStartAttemptElapsed = elapsed
         updateNotification("正在启动广播…")
         BroadcastRuntime.update {
             it.copy(serviceRunning = true, advertising = false, message = "正在启动广播", lastError = lastError)
         }
-        advertiser.start(settings)
+        activePowerMode = powerMode
+        activeSlot = slot
+        advertiser.start(payload, powerMode, slot)
+    }
+
+    /** 在下一个时间片边界 + 50ms 刷新载荷；每次重新读取当前密钥，密钥失效或变化时交给 [reconcile]。 */
+    private fun refreshSlot() {
+        if (destroyed) return
+        val settings = SettingsStore.current()
+        if (!settings.enabled ||
+            !AppPermissions.hasBluetoothPermissions(this) ||
+            !ScheduleEngine.isActiveNow(settings) ||
+            !AppPermissions.isBluetoothEnabled(this)
+        ) {
+            reconcile()
+            return
+        }
+        val key = BeaconKeyStore.loadOrNull(this)
+        if (key == null) {
+            reconcile()
+            return
+        }
+        val now = System.currentTimeMillis()
+        val slot = PhoneBeaconProtocol.slotAt(now)
+        val powerMode = settings.powerMode
+        val payload = PhoneBeaconProtocol.payload(key, slot)
+        if (advertiser.isAdvertisingFor(payload, powerMode, slot)) {
+            activeSlot = slot
+            activePowerMode = powerMode
+            return
+        }
+        if (!advertiser.isAdvertising) {
+            reconcile()
+            return
+        }
+        if (slot == activeSlot && powerMode == activePowerMode) {
+            // 同一时间片但载荷/密钥已变化：交给 reconcile 立即重启，避免继续广播旧密钥载荷。
+            reconcile()
+            return
+        }
+        lastStartAttemptElapsed = SystemClock.elapsedRealtime()
+        activeSlot = slot
+        activePowerMode = powerMode
+        // 内部 stop/start；旧实例回调会被忽略，不在这里改通知或 UI 状态。
+        advertiser.start(payload, powerMode, slot)
+    }
+
+    private fun ensureSlotRefreshJob() {
+        if (slotJob?.isActive == true) return
+        slotJob = scope.launch {
+            while (isActive) {
+                val waitMillis = PhoneBeaconProtocol.nextSlotRefreshDelayMillis(System.currentTimeMillis())
+                delay(waitMillis)
+                refreshSlot()
+            }
+        }
+    }
+
+    private fun cancelSlotRefresh() {
+        slotJob?.cancel()
+        slotJob = null
+    }
+
+    private fun stopAdvertising() {
+        cancelSlotRefresh()
+        advertiser.stop()
+        activeSlot = null
+        activePowerMode = null
     }
 
     private fun shouldWaitOutsideWindow(settings: AppSettings): Boolean =
@@ -202,6 +304,9 @@ class BleBroadcastService : Service() {
             !AlarmScheduler.canScheduleExact(this)
 
     private fun handleAdvertiserError(message: String) {
+        cancelSlotRefresh()
+        activeSlot = null
+        activePowerMode = null
         lastError = message
         BroadcastRuntime.update {
             it.copy(serviceRunning = true, advertising = false, message = "广播失败", lastError = message)
@@ -216,6 +321,9 @@ class BleBroadcastService : Service() {
             reconcile()
             return
         }
+        cancelSlotRefresh()
+        activeSlot = null
+        activePowerMode = null
         BroadcastRuntime.update { it.copy(advertising = false) }
         scope.launch {
             delay(1_000)
@@ -251,13 +359,13 @@ class BleBroadcastService : Service() {
             .setShowWhen(false)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
             .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .build()
     }
 
     private fun createNotificationChannel() {
         val manager = getSystemService(NotificationManager::class.java) ?: return
-        if (manager.getNotificationChannel(CHANNEL_ID) != null) return
         val channel = NotificationChannel(
             CHANNEL_ID,
             getString(R.string.notification_channel_name),
@@ -267,15 +375,19 @@ class BleBroadcastService : Service() {
             setShowBadge(false)
             enableVibration(false)
             setSound(null, null)
-            lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+            lockscreenVisibility = Notification.VISIBILITY_PRIVATE
         }
         manager.createNotificationChannel(channel)
+        // 旧通道曾设置为公开可见；新版只在锁屏显示脱敏后的私有通知，升级后删除旧通道。
+        manager.deleteNotificationChannel(LEGACY_CHANNEL_ID)
     }
 
     companion object {
-        private const val CHANNEL_ID = "broadcast_status"
+        private const val CHANNEL_ID = "broadcast_status_v2"
+        private const val LEGACY_CHANNEL_ID = "broadcast_status"
         private const val NOTIFICATION_ID = 2001
         private const val TICK_INTERVAL_MS = 10_000L
         private const val START_RETRY_INTERVAL_MS = 15_000L
+        private const val KEY_MISSING_ERROR = "未配对或缺少配对密钥，请打开应用查看配对码"
     }
 }

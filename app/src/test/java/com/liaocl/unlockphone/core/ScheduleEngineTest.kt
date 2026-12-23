@@ -287,4 +287,181 @@ class ScheduleEngineTest {
             ScheduleEngine.nextBoundaryMillis(settings, second0130.toInstant().toEpochMilli(), newYork),
         )
     }
+
+    @Test
+    fun `multiple rules with overnight and full day compute the union boundary`() {
+        val settings = scheduled(
+            rule(id = 1, daysMask = ScheduleEngine.WEEKDAYS, startMinute = 22 * 60, endMinute = 7 * 60),
+            rule(
+                id = 2,
+                daysMask = ScheduleEngine.dayBit(DayOfWeek.SATURDAY),
+                startMinute = 8 * 60,
+                endMinute = 8 * 60,
+            ),
+            rule(
+                id = 3,
+                daysMask = ScheduleEngine.dayBit(DayOfWeek.SUNDAY),
+                startMinute = 8 * 60,
+                endMinute = 18 * 60,
+            ),
+        )
+
+        // 周五 21:00 -> 周五 22:00 开始跨夜规则
+        assertEquals(
+            millis(at(2026, 12, 25, 22, 0)),
+            ScheduleEngine.nextBoundaryMillis(settings, millis(at(2026, 12, 25, 21, 0)), zone),
+        )
+        // 周五 23:00 -> 跨夜规则、周六全天连续覆盖，直到周日 00:00 才停止
+        assertEquals(
+            millis(at(2026, 12, 27, 0, 0)),
+            ScheduleEngine.nextBoundaryMillis(settings, millis(at(2026, 12, 25, 23, 0)), zone),
+        )
+        // 周日 00:00 不在任何时段 -> 周日 08:00 开始
+        assertEquals(
+            millis(at(2026, 12, 27, 8, 0)),
+            ScheduleEngine.nextBoundaryMillis(settings, millis(at(2026, 12, 27, 0, 0)), zone),
+        )
+        // 周日 18:00 结束 -> 下周一 22:00 开始
+        assertEquals(
+            millis(at(2026, 12, 28, 22, 0)),
+            ScheduleEngine.nextBoundaryMillis(settings, millis(at(2026, 12, 27, 18, 0)), zone),
+        )
+        // 周一 06:00 不处于时段内 -> 周一 22:00 开始（不应误判为周日跨夜）
+        assertEquals(
+            millis(at(2026, 12, 21, 22, 0)),
+            ScheduleEngine.nextBoundaryMillis(settings, millis(at(2026, 12, 21, 6, 0)), zone),
+        )
+    }
+
+    @Test
+    fun `multiple rules across spring forward keep the union active until the last end`() {
+        val settings = scheduled(
+            rule(
+                id = 1,
+                daysMask = ScheduleEngine.dayBit(DayOfWeek.SATURDAY),
+                startMinute = 22 * 60,
+                endMinute = 7 * 60,
+            ),
+            rule(
+                id = 2,
+                daysMask = ScheduleEngine.dayBit(DayOfWeek.SUNDAY),
+                startMinute = 3 * 60,
+                endMinute = 4 * 60,
+            ),
+        )
+
+        // 周六 22:30 开始跨夜；周日 03:00 春季跳过时仍在跨夜时段内，04:00 那条规则结束也不影响，
+        // 直到周日 07:00（EDT）跨夜规则结束才是联合状态的第一次切换。
+        assertEquals(
+            atNy(2026, 3, 8, 7, 0).toInstant().toEpochMilli(),
+            ScheduleEngine.nextBoundaryMillis(settings, atNy(2026, 3, 7, 22, 30).toInstant().toEpochMilli(), newYork),
+        )
+        assertEquals(
+            atNy(2026, 3, 8, 7, 0).toInstant().toEpochMilli(),
+            ScheduleEngine.nextBoundaryMillis(settings, atNy(2026, 3, 8, 0, 0).toInstant().toEpochMilli(), newYork),
+        )
+    }
+
+    @Test
+    fun `overlapping rules across fall back keep continuity through the repeated hour`() {
+        val settings = scheduled(
+            rule(
+                id = 1,
+                daysMask = ScheduleEngine.dayBit(DayOfWeek.SUNDAY),
+                startMinute = 1 * 60 + 30,
+                endMinute = 2 * 60 + 30,
+            ),
+            rule(
+                id = 2,
+                daysMask = ScheduleEngine.dayBit(DayOfWeek.SUNDAY),
+                startMinute = 1 * 60,
+                endMinute = 1 * 60 + 15,
+            ),
+        )
+        val first0145 = Instant.parse("2026-11-01T05:45:00Z").atZone(newYork) // 01:45 EDT
+        val second0100 = Instant.parse("2026-11-01T06:00:00Z").atZone(newYork) // 01:00 EST（回拨）
+        val second0115 = Instant.parse("2026-11-01T06:15:00Z").atZone(newYork) // 01:15 EST
+        val second0130 = Instant.parse("2026-11-01T06:30:00Z").atZone(newYork) // 01:30 EST
+
+        // 回拨到 01:00 EST 时第二条规则刚好开始，联合状态仍为启用，不产生边界。
+        assertTrue(ScheduleEngine.isActive(settings, first0145))
+        assertTrue(ScheduleEngine.isActive(settings, second0100))
+        assertFalse(ScheduleEngine.isActive(settings, second0115))
+        assertTrue(ScheduleEngine.isActive(settings, second0130))
+
+        assertEquals(
+            Instant.parse("2026-11-01T06:15:00Z").toEpochMilli(),
+            ScheduleEngine.nextBoundaryMillis(settings, first0145.toInstant().toEpochMilli(), newYork),
+        )
+        assertEquals(
+            Instant.parse("2026-11-01T06:15:00Z").toEpochMilli(),
+            ScheduleEngine.nextBoundaryMillis(settings, second0100.toInstant().toEpochMilli(), newYork),
+        )
+        assertEquals(
+            Instant.parse("2026-11-01T06:30:00Z").toEpochMilli(),
+            ScheduleEngine.nextBoundaryMillis(settings, second0115.toInstant().toEpochMilli(), newYork),
+        )
+        assertEquals(
+            Instant.parse("2026-11-01T07:30:00Z").toEpochMilli(),
+            ScheduleEngine.nextBoundaryMillis(settings, second0130.toInstant().toEpochMilli(), newYork),
+        )
+    }
+
+    @Test
+    fun `maximum number of rules computes correct next boundary`() {
+        val monday = ScheduleEngine.dayBit(DayOfWeek.MONDAY)
+        val rules = (1..MAX_SCHEDULE_RULES).map { index ->
+            if (index == MAX_SCHEDULE_RULES) {
+                rule(
+                    id = index.toLong(),
+                    daysMask = monday,
+                    startMinute = 9 * 60,
+                    endMinute = 10 * 60,
+                )
+            } else {
+                val start = index * 10
+                rule(id = index.toLong(), daysMask = monday, startMinute = start, endMinute = start + 5)
+            }
+        }
+        val settings = scheduled(*rules.toTypedArray())
+
+        // 周一 08:59 之前：09:00 是 09:00-10:00 规则的开始边界。
+        assertEquals(
+            millis(at(2026, 12, 21, 9, 0)),
+            ScheduleEngine.nextBoundaryMillis(settings, millis(at(2026, 12, 21, 8, 59)), zone),
+        )
+        // 周一 12:00 之后所有规则均不生效：下一边界是下周一 00:10（仍在 8 天搜索窗口内）。
+        assertEquals(
+            millis(at(2026, 12, 28, 0, 10)),
+            ScheduleEngine.nextBoundaryMillis(settings, millis(at(2026, 12, 21, 12, 0)), zone),
+        )
+    }
+
+    @Test
+    fun `sixty four inactive rules are fast and still find the next Monday boundary`() {
+        val monday = ScheduleEngine.dayBit(DayOfWeek.MONDAY)
+        val rules = (1..MAX_SCHEDULE_RULES).map { index ->
+            rule(
+                id = index.toLong(),
+                daysMask = monday,
+                startMinute = index * 10,
+                endMinute = index * 10,
+            )
+        }
+        val settings = scheduled(*rules.toTypedArray())
+        val now = millis(at(2026, 12, 22, 10, 37, 30)) // 周二，所有规则均未生效
+        val expected = millis(at(2026, 12, 28, 0, 0))
+
+        assertEquals(expected, ScheduleEngine.nextBoundaryMillis(settings, now, zone))
+
+        // 旧实现会从周二逐分钟扫描到下周一 00:00，并且每分钟遍历 64 条规则。
+        // 用宽松上限做性能回归哨兵，避免 CI 波动导致偶发失败。
+        val iterations = 20
+        val startNanos = System.nanoTime()
+        repeat(iterations) {
+            assertEquals(expected, ScheduleEngine.nextBoundaryMillis(settings, now, zone))
+        }
+        val elapsedMillis = (System.nanoTime() - startNanos) / 1_000_000
+        assertTrue("20 次 64 规则计算耗时 ${elapsedMillis}ms，超过 2000ms", elapsedMillis < 2_000)
+    }
 }

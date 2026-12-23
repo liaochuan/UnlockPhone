@@ -5,8 +5,6 @@ package com.liaocl.unlockphone.ui
 import android.Manifest
 import android.bluetooth.BluetoothAdapter
 import android.content.BroadcastReceiver
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -38,7 +36,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Info
@@ -76,6 +73,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -86,9 +84,12 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.liaocl.unlockphone.core.AdvertisingPayload
+import com.liaocl.unlockphone.R
 import com.liaocl.unlockphone.core.AppSettings
+import com.liaocl.unlockphone.core.BeaconKeyStore
 import com.liaocl.unlockphone.core.BroadcastMode
+import com.liaocl.unlockphone.core.MAX_SCHEDULE_RULES
+import com.liaocl.unlockphone.core.PhoneBeaconProtocol
 import com.liaocl.unlockphone.core.PowerMode
 import com.liaocl.unlockphone.core.ScheduleEngine
 import com.liaocl.unlockphone.core.ScheduleRule
@@ -99,6 +100,8 @@ import com.liaocl.unlockphone.service.BroadcastCoordinator
 import com.liaocl.unlockphone.service.BroadcastRuntime
 import com.liaocl.unlockphone.service.RuntimeStatus
 import kotlinx.coroutines.delay
+
+private const val PAIRING_CODE_VISIBLE_MILLIS = 30_000L
 
 private enum class StatusTone { ACTIVE, IDLE, WAITING, ERROR }
 
@@ -125,6 +128,11 @@ fun UnlockPhoneScreen() {
     var refreshKey by remember { mutableIntStateOf(0) }
     var pendingEnable by remember { mutableStateOf(false) }
     var permissionMessage by remember { mutableStateOf<String?>(null) }
+    var showPairingCode by remember { mutableStateOf(false) }
+    var confirmRegeneratePairing by remember { mutableStateOf(false) }
+    var pairingKey by remember { mutableStateOf<ByteArray?>(null) }
+    var pairingKeyFailed by remember { mutableStateOf(false) }
+    var pairingLoadAttempt by remember { mutableIntStateOf(0) }
     val lifecycleOwner = LocalLifecycleOwner.current
 
     val btPermissionLauncher = rememberLauncherForActivityResult(
@@ -159,12 +167,35 @@ fun UnlockPhoneScreen() {
         }
     }
 
+    LaunchedEffect(pairingLoadAttempt) {
+        try {
+            pairingKey = BeaconKeyStore.ensureKey(context)
+            pairingKeyFailed = false
+        } catch (e: Exception) {
+            pairingKey = null
+            pairingKeyFailed = true
+        }
+        // 首次启动/重试时确保密钥后立即同步：即使 ON_RESUME 的 sync 早于 ensureKey 完成，
+        // 也能让已启用但缺 key 的旧版升级/恢复场景自动启动广播。
+        BroadcastCoordinator.sync(context)
+    }
+    LaunchedEffect(showPairingCode) {
+        if (showPairingCode) {
+            delay(PAIRING_CODE_VISIBLE_MILLIS)
+            showPairingCode = false
+        }
+    }
+
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 refreshKey++
                 // 从设置页返回或进程被回收后回到前台时，按当前设置恢复运行状态。
                 BroadcastCoordinator.sync(context)
+            }
+            if (event == Lifecycle.Event.ON_STOP) {
+                // 离开前台时立即隐藏配对码，避免出现在最近任务预览中。
+                showPairingCode = false
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -201,10 +232,25 @@ fun UnlockPhoneScreen() {
     var dialogRule by remember { mutableStateOf<ScheduleRule?>(null) }
     var deleteCandidate by remember { mutableStateOf<ScheduleRule?>(null) }
 
-    val onCopyAddress: () -> Unit = {
-        val clipboard = context.getSystemService(ClipboardManager::class.java)
-        clipboard?.setPrimaryClip(ClipData.newPlainText("UnlockPhone 虚拟设备地址", settings.virtualMac))
-        Toast.makeText(context, "已复制虚拟设备地址", Toast.LENGTH_SHORT).show()
+    val retryLoadPairingKey: () -> Unit = {
+        showPairingCode = false
+        pairingLoadAttempt++
+    }
+    val regeneratePairingKey: () -> Unit = {
+        confirmRegeneratePairing = false
+        showPairingCode = false
+        try {
+            BeaconKeyStore.clear(context)
+            pairingKey = BeaconKeyStore.ensureKey(context)
+            pairingKeyFailed = false
+            Toast.makeText(context, R.string.pairing_code_regenerated, Toast.LENGTH_SHORT).show()
+        } catch (e: Exception) {
+            pairingKey = null
+            pairingKeyFailed = true
+            Toast.makeText(context, R.string.pairing_code_regenerate_failed, Toast.LENGTH_SHORT).show()
+        }
+        // 密钥已更换（或已清除但新密钥生成失败）：立即同步服务，用新密钥重启广播或进入未配对状态。
+        BroadcastCoordinator.sync(context)
     }
     val onEnabledChange: (Boolean) -> Unit = { enable ->
         when {
@@ -266,10 +312,20 @@ fun UnlockPhoneScreen() {
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             item {
-                StatusCard(
-                    status = status,
-                    settings = settings,
-                    onCopyAddress = onCopyAddress,
+                StatusCard(status = status)
+            }
+
+            item {
+                PairingCodeCard(
+                    pairingKey = pairingKey,
+                    loadFailed = pairingKeyFailed,
+                    showCode = showPairingCode,
+                    onToggleShow = { showPairingCode = !showPairingCode },
+                    onRetry = retryLoadPairingKey,
+                    onRegenerate = {
+                        showPairingCode = false
+                        confirmRegeneratePairing = true
+                    },
                 )
             }
 
@@ -322,8 +378,12 @@ fun UnlockPhoneScreen() {
                         nextBoundary = nextBoundary,
                         now = now,
                         onAdd = {
-                            dialogRule = null
-                            showRuleDialog = true
+                            if (settings.rules.size >= MAX_SCHEDULE_RULES) {
+                                Toast.makeText(context, R.string.schedule_rule_limit, Toast.LENGTH_SHORT).show()
+                            } else {
+                                dialogRule = null
+                                showRuleDialog = true
+                            }
                         },
                         onEdit = { rule ->
                             dialogRule = rule
@@ -385,7 +445,7 @@ fun UnlockPhoneScreen() {
                 }
             }
 
-            item { UsageGuideCard(settings) }
+            item { UsageGuideCard() }
 
             item {
                 Text(
@@ -404,20 +464,25 @@ fun UnlockPhoneScreen() {
             rule = editing,
             onDismiss = { showRuleDialog = false },
             onSave = { saved ->
-                BroadcastCoordinator.updateSettings(context) { current ->
-                    val editingId = editing?.id
-                    if (editingId == null) {
-                        val newId = (current.rules.maxOfOrNull { it.id } ?: 0L) + 1L
-                        current.copy(rules = current.rules + saved.copy(id = newId))
-                    } else {
-                        current.copy(
-                            rules = current.rules.map {
-                                if (it.id == editingId) saved.copy(id = editingId) else it
-                            },
-                        )
+                val editingId = editing?.id
+                if (editingId == null && SettingsStore.current().rules.size >= MAX_SCHEDULE_RULES) {
+                    // 不静默丢弃用户新建：保留弹窗并提示已达到上限。
+                    Toast.makeText(context, R.string.schedule_rule_limit, Toast.LENGTH_SHORT).show()
+                } else {
+                    BroadcastCoordinator.updateSettings(context) { current ->
+                        if (editingId == null) {
+                            val newId = (current.rules.maxOfOrNull { it.id } ?: 0L) + 1L
+                            current.copy(rules = current.rules + saved.copy(id = newId))
+                        } else {
+                            current.copy(
+                                rules = current.rules.map {
+                                    if (it.id == editingId) saved.copy(id = editingId) else it
+                                },
+                            )
+                        }
                     }
+                    showRuleDialog = false
                 }
-                showRuleDialog = false
             },
         )
     }
@@ -444,6 +509,27 @@ fun UnlockPhoneScreen() {
             },
             dismissButton = {
                 TextButton(onClick = { deleteCandidate = null }) { Text("取消") }
+            },
+        )
+    }
+
+    if (confirmRegeneratePairing) {
+        AlertDialog(
+            onDismissRequest = { confirmRegeneratePairing = false },
+            title = { Text(stringResource(R.string.pairing_code_regenerate_title)) },
+            text = { Text(stringResource(R.string.pairing_code_regenerate_message)) },
+            confirmButton = {
+                TextButton(onClick = regeneratePairingKey) {
+                    Text(
+                        stringResource(R.string.pairing_code_regenerate_confirm),
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmRegeneratePairing = false }) {
+                    Text(stringResource(R.string.pairing_code_regenerate_cancel))
+                }
             },
         )
     }
@@ -492,11 +578,7 @@ private fun buildUiStatus(
 }
 
 @Composable
-private fun StatusCard(
-    status: UiStatus,
-    settings: AppSettings,
-    onCopyAddress: () -> Unit,
-) {
+private fun StatusCard(status: UiStatus) {
     val toneColor = when (status.tone) {
         StatusTone.ACTIVE -> if (isSystemInDarkTheme()) Color(0xFF22C55E) else Color(0xFF15803D)
         StatusTone.WAITING -> if (isSystemInDarkTheme()) Color(0xFFFBBF24) else Color(0xFFB45309)
@@ -527,39 +609,6 @@ private fun StatusCard(
                 style = MaterialTheme.typography.bodyMedium,
                 color = contentColor.copy(alpha = 0.82f),
             )
-
-            HorizontalDivider(
-                modifier = Modifier.padding(vertical = 16.dp),
-                color = contentColor.copy(alpha = 0.14f),
-            )
-
-            Text(
-                "电脑端绑定的虚拟设备",
-                style = MaterialTheme.typography.labelMedium,
-                color = contentColor.copy(alpha = 0.72f),
-            )
-            Spacer(Modifier.height(4.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        AdvertisingPayload.displayName(settings.virtualMac),
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = contentColor,
-                    )
-                    Text(
-                        settings.virtualMac,
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontFamily = FontFamily.Monospace,
-                        color = contentColor.copy(alpha = 0.9f),
-                    )
-                }
-                FilledTonalButton(onClick = onCopyAddress) {
-                    Icon(Icons.Filled.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("复制")
-                }
-            }
         }
     }
 }
@@ -580,6 +629,89 @@ private fun SectionCard(
             modifier = Modifier.fillMaxWidth().padding(16.dp),
             content = content,
         )
+    }
+}
+
+@Composable
+private fun PairingCodeCard(
+    pairingKey: ByteArray?,
+    loadFailed: Boolean,
+    showCode: Boolean,
+    onToggleShow: () -> Unit,
+    onRetry: () -> Unit,
+    onRegenerate: () -> Unit,
+) {
+    SectionCard {
+        Text(
+            stringResource(R.string.pairing_code_title),
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.SemiBold,
+        )
+        Spacer(Modifier.height(2.dp))
+        Text(
+            stringResource(R.string.pairing_code_hint),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Spacer(Modifier.height(10.dp))
+        when {
+            pairingKey == null && loadFailed -> {
+                Text(
+                    stringResource(R.string.pairing_code_load_failed),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+                Spacer(Modifier.height(8.dp))
+                FilledTonalButton(onClick = onRetry) {
+                    Text(stringResource(R.string.pairing_code_retry))
+                }
+            }
+            pairingKey == null -> {
+                Text(
+                    stringResource(R.string.pairing_code_loading),
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontFamily = FontFamily.Monospace,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            else -> {
+                val display = if (showCode) {
+                    PhoneBeaconProtocol.formatPairingCode(pairingKey)
+                } else {
+                    stringResource(R.string.pairing_code_masked)
+                }
+                Text(
+                    display,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    stringResource(R.string.pairing_code_secret_warning),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(10.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    FilledTonalButton(onClick = onToggleShow) {
+                        Text(
+                            stringResource(
+                                if (showCode) R.string.pairing_code_hide else R.string.pairing_code_show,
+                            ),
+                        )
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    TextButton(onClick = onRegenerate) {
+                        Text(
+                            stringResource(R.string.pairing_code_regenerate),
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -631,6 +763,7 @@ private fun ScheduleSection(
     onToggle: (ScheduleRule, Boolean) -> Unit,
 ) {
     val enabledCount = settings.rules.count { it.enabled }
+    val atRuleLimit = settings.rules.size >= MAX_SCHEDULE_RULES
     SectionCard {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
@@ -645,11 +778,20 @@ private fun ScheduleSection(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            FilledTonalButton(onClick = onAdd) {
+            FilledTonalButton(onClick = onAdd, enabled = !atRuleLimit) {
                 Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(2.dp))
                 Text("添加")
             }
+        }
+
+        if (atRuleLimit) {
+            Text(
+                stringResource(R.string.schedule_rule_limit),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+                modifier = Modifier.padding(top = 8.dp),
+            )
         }
 
         if (settings.rules.isEmpty()) {
@@ -838,7 +980,7 @@ private fun AdviceCard(
 }
 
 @Composable
-private fun UsageGuideCard(settings: AppSettings) {
+private fun UsageGuideCard() {
     SectionCard {
         Text(
             "配合 UnlockServer 使用",
@@ -848,11 +990,11 @@ private fun UsageGuideCard(settings: AppSettings) {
         Spacer(Modifier.height(10.dp))
         GuideStep(
             number = "1",
-            text = "电脑端运行包含 UnlockPhone 支持的 UnlockServer，开启监控后在「设备」页搜索设备。",
+            text = "电脑端运行包含 UnlockPhone 支持的 UnlockServer，在「设备」页选择「配对解锁广播」，输入本机显示的配对码（只需一次）。",
         )
         GuideStep(
             number = "2",
-            text = "选择 ${AdvertisingPayload.displayName(settings.virtualMac)}（${settings.virtualMac}）并绑定；不要勾选「保持连接」。",
+            text = "配对成功后绑定该手机设备；不要勾选「保持连接」。",
         )
         GuideStep(
             number = "3",
@@ -860,7 +1002,7 @@ private fun UsageGuideCard(settings: AppSettings) {
         )
         Spacer(Modifier.height(4.dp))
         Text(
-            "安全提示：BLE 在场信号没有加密认证，附近设备可以重放广播地址。请保留 Windows 登录密码，不要把自动解锁当作唯一安全防线。",
+            "安全提示：配对码就是密钥，不要拍照、复制或发给他人；重新生成配对码后，旧配对码立即失效，需要在电脑端重新配对。请保留 Windows 登录密码，不要把自动解锁当作唯一安全防线。",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )

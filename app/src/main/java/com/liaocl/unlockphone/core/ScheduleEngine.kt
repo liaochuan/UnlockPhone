@@ -2,6 +2,7 @@ package com.liaocl.unlockphone.core
 
 import java.time.DayOfWeek
 import java.time.Instant
+import java.time.LocalDateTime
 import java.time.ZoneId
 import java.time.ZonedDateTime
 import java.time.temporal.ChronoUnit
@@ -55,8 +56,12 @@ object ScheduleEngine {
     }
 
     /**
-     * 返回严格晚于“当前分钟”的下一次广播状态切换时刻（毫秒）。
+     * 返回严格晚于当前时刻的下一次广播状态切换时刻（毫秒）。
      * 全天模式或永不广播（无启用规则）时返回 null。
+     *
+     * 只枚举所有启用规则的开始/结束本地时间（含跨午夜、全天与 DST 重叠时区的两个偏移）
+     * 以及搜索窗口内的时区偏移跳变时刻，再按时间顺序检查联合状态是否真正发生切换。
+     * 这样既保留左闭右开、规则并集与夏令时/回拨语义，又避免旧的逐分钟扫描（最多 8 天）。
      */
     fun nextBoundaryMillis(
         settings: AppSettings,
@@ -64,16 +69,64 @@ object ScheduleEngine {
         zone: ZoneId = ZoneId.systemDefault(),
     ): Long? {
         if (settings.mode == BroadcastMode.ALWAYS) return null
-        if (!hasEnabledRule(settings.rules)) return null
+        val enabledRules = settings.rules.filter { it.enabled }
+        if (enabledRules.isEmpty()) return null
 
         val now = Instant.ofEpochMilli(nowMillis).atZone(zone)
-        val current = isActive(settings, now)
-        var candidate = now.truncatedTo(ChronoUnit.MINUTES).plusMinutes(1)
         val limit = now.plusDays(MAX_SEARCH_DAYS).truncatedTo(ChronoUnit.MINUTES)
-        while (!candidate.isAfter(limit)) {
-            if (isActive(settings, candidate) != current) return candidate.toInstant().toEpochMilli()
-            candidate = candidate.plusMinutes(1)
+        val limitMillis = limit.toInstant().toEpochMilli()
+        val candidates = sortedSetOf<Long>()
+
+        val firstDate = now.toLocalDate().minusDays(1)
+        val lastDate = limit.toLocalDate().plusDays(1)
+        var date = firstDate
+        while (!date.isAfter(lastDate)) {
+            for (rule in enabledRules) {
+                val start = rule.startMinute.coerceIn(0, MINUTES_PER_DAY - 1)
+                val end = rule.endMinute.coerceIn(0, MINUTES_PER_DAY - 1)
+                if (start == end) {
+                    addCandidate(candidates, date.atStartOfDay(), zone, nowMillis, limitMillis)
+                } else {
+                    addCandidate(candidates, date.atTime(start / 60, start % 60), zone, nowMillis, limitMillis)
+                    val endDate = if (start < end) date else date.plusDays(1)
+                    addCandidate(candidates, endDate.atTime(end / 60, end % 60), zone, nowMillis, limitMillis)
+                }
+            }
+            date = date.plusDays(1)
+        }
+
+        // 春季跳过/秋季回拨等时区跳变本身也可能让本地时间跨过规则边界。
+        var transition = zone.rules.nextTransition(Instant.ofEpochMilli(nowMillis))
+        while (transition != null && transition.instant.toEpochMilli() <= limitMillis) {
+            val millis = transition.instant.toEpochMilli()
+            if (millis > nowMillis) candidates.add(millis)
+            transition = zone.rules.nextTransition(transition.instant)
+        }
+
+        for (candidate in candidates) {
+            val instant = Instant.ofEpochMilli(candidate)
+            // 与旧逐分钟扫描一致：对比时间线上前一分钟和当前分钟采样点的联合状态。
+            val before = isActive(settings, instant.minus(1, ChronoUnit.MINUTES).atZone(zone))
+            val at = isActive(settings, instant.atZone(zone))
+            if (before != at) return candidate
         }
         return null
+    }
+
+    /**
+     * 将本地墙上时间解析为候选时刻。DST 重叠时同一本地时间对应两个偏移，都加入候选；
+     * DST 跳过的本地时间没有有效偏移，由时区跳变候选覆盖。
+     */
+    private fun addCandidate(
+        candidates: MutableSet<Long>,
+        local: LocalDateTime,
+        zone: ZoneId,
+        nowMillis: Long,
+        limitMillis: Long,
+    ) {
+        for (offset in zone.rules.getValidOffsets(local)) {
+            val millis = local.toInstant(offset).toEpochMilli()
+            if (millis > nowMillis && millis <= limitMillis) candidates.add(millis)
+        }
     }
 }

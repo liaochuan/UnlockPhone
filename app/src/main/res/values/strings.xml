@@ -3,4 +3,21 @@
     <string name="app_name">解锁广播</string>
     <string name="notification_channel_name">广播状态</string>
     <string name="notification_channel_description">显示解锁广播是否正在运行</string>
+    <string name="schedule_rule_limit">最多 64 个时间段</string>
+    <string name="pairing_code_title">配对码</string>
+    <string name="pairing_code_hint">请把配对码一次性输入电脑端 UnlockServer 的「配对解锁广播」。</string>
+    <string name="pairing_code_masked">••••••••</string>
+    <string name="pairing_code_show">显示配对码</string>
+    <string name="pairing_code_hide">隐藏配对码</string>
+    <string name="pairing_code_secret_warning">配对码就是密钥，不要拍照、复制或发给他人；显示后 30 秒自动隐藏。</string>
+    <string name="pairing_code_loading">正在准备配对码…</string>
+    <string name="pairing_code_load_failed">无法读取或生成配对密钥，请重试；若仍失败，请检查系统密钥库。</string>
+    <string name="pairing_code_retry">重试</string>
+    <string name="pairing_code_regenerate">重新生成</string>
+    <string name="pairing_code_regenerate_title">重新生成配对码？</string>
+    <string name="pairing_code_regenerate_message">旧配对码会立即失效，所有已配对的电脑都需要重新输入新配对码。</string>
+    <string name="pairing_code_regenerate_confirm">确认重新生成</string>
+    <string name="pairing_code_regenerate_cancel">取消</string>
+    <string name="pairing_code_regenerated">已重新生成配对码，请在电脑端重新配对</string>
+    <string name="pairing_code_regenerate_failed">重新生成配对码失败，请重试</string>
 </resources>

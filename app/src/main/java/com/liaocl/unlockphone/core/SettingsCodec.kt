@@ -13,7 +13,7 @@ object SettingsCodec {
 
     fun encodeRules(rules: List<ScheduleRule>): String {
         val array = JSONArray()
-        rules.forEach { rule ->
+        rules.take(MAX_SCHEDULE_RULES).forEach { rule ->
             array.put(
                 JSONObject()
                     .put(KEY_ID, rule.id)
@@ -32,6 +32,7 @@ object SettingsCodec {
             val array = JSONArray(json)
             buildList {
                 for (index in 0 until array.length()) {
+                    if (size >= MAX_SCHEDULE_RULES) break
                     val item = array.optJSONObject(index) ?: continue
                     val id = item.optLong(KEY_ID, 0L)
                     val days = item.optInt(KEY_DAYS, 0) and ScheduleEngine.ALL_DAYS

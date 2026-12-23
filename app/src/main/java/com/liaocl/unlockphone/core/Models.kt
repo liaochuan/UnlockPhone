@@ -1,5 +1,8 @@
 package com.liaocl.unlockphone.core
 
+/** 单个设置中允许保存的时间段规则上限；编解码与 UI 入口共用。 */
+const val MAX_SCHEDULE_RULES = 64
+
 /** 广播模式：全天，或按下方的时间段规则。 */
 enum class BroadcastMode {
     ALWAYS,
@@ -35,6 +38,10 @@ data class AppSettings(
     val mode: BroadcastMode = BroadcastMode.ALWAYS,
     val powerMode: PowerMode = PowerMode.LOW_POWER,
     val rules: List<ScheduleRule> = emptyList(),
-    /** 稳定的虚拟 BLE 地址，格式 02:55:4C:XX:XX:XX；首次启动生成后不再变化。 */
+    /**
+     * 已弃用：仅保留用于兼容解码旧版 SharedPreferences 中的虚拟地址（legacy USP1）。
+     * 新功能不要读取或展示该字段；配对认证使用 [BeaconKeyStore] 的密钥，不再使用虚拟地址。
+     */
+    @Deprecated("仅兼容旧版 SharedPreferences 解码；广播 v2 不再使用虚拟地址")
     val virtualMac: String = "",
 )

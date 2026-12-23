@@ -4,7 +4,10 @@ import android.content.Context
 import android.content.Intent
 import androidx.core.content.ContextCompat
 import com.liaocl.unlockphone.core.AppSettings
+import com.liaocl.unlockphone.core.BeaconKeyStore
 import com.liaocl.unlockphone.core.BroadcastMode
+import com.liaocl.unlockphone.core.BroadcastSyncAction
+import com.liaocl.unlockphone.core.BroadcastSyncPolicy
 import com.liaocl.unlockphone.core.ScheduleEngine
 import com.liaocl.unlockphone.core.SettingsStore
 
@@ -36,10 +39,17 @@ object BroadcastCoordinator {
         val waitInForeground = settings.mode == BroadcastMode.SCHEDULED &&
             ScheduleEngine.hasEnabledRule(settings.rules) &&
             !AlarmScheduler.canScheduleExact(app)
-        val shouldRunService = settings.enabled && hasPermissions && (activeNow || waitInForeground)
+        val hasKey = BeaconKeyStore.loadOrNull(app) != null
+        val action = BroadcastSyncPolicy.decide(
+            enabled = settings.enabled,
+            hasPermissions = hasPermissions,
+            hasKey = hasKey,
+            activeNow = activeNow,
+            waitInForeground = waitInForeground,
+        )
         val serviceIntent = Intent(app, BleBroadcastService::class.java)
 
-        if (shouldRunService) {
+        if (action == BroadcastSyncAction.START_SERVICE) {
             try {
                 ContextCompat.startForegroundService(app, serviceIntent)
             } catch (e: Exception) {
@@ -51,13 +61,21 @@ object BroadcastCoordinator {
             return
         }
 
+        // 先写入明确的停止/未配对状态，再请求停止服务；服务异步 onDestroy 会保留该状态。
+        when (action) {
+            BroadcastSyncAction.STOP_UNPAIRED -> BroadcastRuntime.update {
+                it.copy(
+                    serviceRunning = false,
+                    advertising = false,
+                    message = "未配对",
+                    lastError = "未配对或缺少配对密钥，请打开应用查看配对码",
+                )
+            }
+            BroadcastSyncAction.STOP_DISABLED -> BroadcastRuntime.markStopped("广播已关闭")
+            BroadcastSyncAction.STOP_MISSING_PERMISSION -> BroadcastRuntime.markStopped("缺少蓝牙权限")
+            BroadcastSyncAction.STOP_OUTSIDE_WINDOW -> BroadcastRuntime.markStopped("当前不在广播时段")
+            BroadcastSyncAction.START_SERVICE -> Unit
+        }
         app.stopService(serviceIntent)
-        BroadcastRuntime.markStopped(
-            when {
-                !settings.enabled -> "广播已关闭"
-                !hasPermissions -> "缺少蓝牙权限"
-                else -> "当前不在广播时段"
-            },
-        )
     }
 }

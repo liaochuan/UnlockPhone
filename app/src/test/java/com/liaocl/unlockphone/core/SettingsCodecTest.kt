@@ -70,4 +70,47 @@ class SettingsCodecTest {
         val onlyUnknownBit = SettingsCodec.decodeRules("[{\"id\":1,\"days\":128,\"start\":0,\"end\":60}]")
         assertEquals(emptyList<ScheduleRule>(), onlyUnknownBit)
     }
+
+    @Test
+    fun `encoding and decoding caps rules at the maximum and keeps the first ones`() {
+        val rules = (1..MAX_SCHEDULE_RULES + 1).map { index ->
+            ScheduleRule(
+                id = index.toLong(),
+                daysMask = ScheduleEngine.ALL_DAYS,
+                startMinute = index % 1440,
+                endMinute = (index + 30) % 1440,
+            )
+        }
+
+        val decoded = SettingsCodec.decodeRules(SettingsCodec.encodeRules(rules))
+
+        assertEquals(MAX_SCHEDULE_RULES, decoded.size)
+        assertEquals(rules.take(MAX_SCHEDULE_RULES), decoded)
+    }
+
+    @Test
+    fun `decoding raw json caps at the maximum and invalid entries do not consume slots`() {
+        val array = org.json.JSONArray()
+        // 在第 1 条合法规则后插入无效项，确认无效项不占用 64 条配额。
+        array.put(org.json.JSONObject().put("id", 0).put("days", 31).put("start", 0).put("end", 60))
+        for (index in 1..MAX_SCHEDULE_RULES + 1) {
+            array.put(
+                org.json.JSONObject()
+                    .put("id", index)
+                    .put("days", 31)
+                    .put("start", index % 1440)
+                    .put("end", (index + 30) % 1440),
+            )
+            if (index == 1) {
+                array.put(org.json.JSONObject().put("id", 999).put("days", 0).put("start", 0).put("end", 60))
+            }
+        }
+
+        val decoded = SettingsCodec.decodeRules(array.toString())
+
+        assertEquals(MAX_SCHEDULE_RULES, decoded.size)
+        assertEquals((1..MAX_SCHEDULE_RULES).map { it.toLong() }, decoded.map { it.id })
+        assertEquals(1L, decoded.first().id)
+        assertEquals(MAX_SCHEDULE_RULES.toLong(), decoded.last().id)
+    }
 }
