@@ -49,6 +49,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedButton
@@ -71,8 +72,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
@@ -116,6 +121,7 @@ fun UnlockPhoneScreen() {
     val context = LocalContext.current
     val settings by SettingsStore.settings.collectAsStateWithLifecycle()
     val runtime by BroadcastRuntime.status.collectAsStateWithLifecycle()
+    val pairingCodeClipLabel = stringResource(R.string.pairing_code_title)
 
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) {
@@ -320,7 +326,25 @@ fun UnlockPhoneScreen() {
                     pairingKey = pairingKey,
                     loadFailed = pairingKeyFailed,
                     showCode = showPairingCode,
+                    deviceName = settings.deviceName,
                     onToggleShow = { showPairingCode = !showPairingCode },
+                    onCopyCode = {
+                        val key = pairingKey
+                        if (key != null) {
+                            copySensitiveText(
+                                context,
+                                pairingCodeClipLabel,
+                                PhoneBeaconProtocol.formatPairingCode(key),
+                            )
+                            Toast.makeText(context, R.string.pairing_code_copied, Toast.LENGTH_SHORT).show()
+                        }
+                    },
+                    onDeviceNameSave = { rawName ->
+                        BroadcastCoordinator.updateSettings(context) { current ->
+                            current.copy(deviceName = PhoneBeaconProtocol.normalizeDeviceName(rawName))
+                        }
+                        Toast.makeText(context, R.string.device_name_saved, Toast.LENGTH_SHORT).show()
+                    },
                     onRetry = retryLoadPairingKey,
                     onRegenerate = {
                         showPairingCode = false
@@ -637,7 +661,10 @@ private fun PairingCodeCard(
     pairingKey: ByteArray?,
     loadFailed: Boolean,
     showCode: Boolean,
+    deviceName: String,
     onToggleShow: () -> Unit,
+    onCopyCode: () -> Unit,
+    onDeviceNameSave: (String) -> Unit,
     onRetry: () -> Unit,
     onRegenerate: () -> Unit,
 ) {
@@ -654,6 +681,96 @@ private fun PairingCodeCard(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Spacer(Modifier.height(10.dp))
+        val focusManager = LocalFocusManager.current
+        val keyboardController = LocalSoftwareKeyboardController.current
+        var editingName by remember { mutableStateOf(false) }
+        var nameInput by remember { mutableStateOf(deviceName) }
+        LaunchedEffect(deviceName) {
+            if (!editingName) nameInput = deviceName
+        }
+        if (!editingName) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        stringResource(R.string.device_name_title),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(
+                        deviceName,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+                TextButton(
+                    onClick = {
+                        nameInput = deviceName
+                        editingName = true
+                    },
+                ) {
+                    Text(stringResource(R.string.device_name_edit))
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+        } else {
+            val nameValid = PhoneBeaconProtocol.isValidDeviceName(nameInput)
+            val normalizedInput = PhoneBeaconProtocol.normalizeDeviceName(nameInput)
+            val focusRequester = remember { FocusRequester() }
+            LaunchedEffect(Unit) {
+                focusRequester.requestFocus()
+            }
+            OutlinedTextField(
+                value = nameInput,
+                onValueChange = { nameInput = it },
+                label = { Text(stringResource(R.string.device_name_title)) },
+                supportingText = {
+                    Text(
+                        if (nameValid) {
+                            stringResource(
+                                R.string.device_name_hint,
+                            ) + " · " + PhoneBeaconProtocol.deviceNameByteCount(nameInput) + "/" +
+                                PhoneBeaconProtocol.DEVICE_NAME_MAX_BYTES
+                        } else {
+                            stringResource(R.string.device_name_invalid)
+                        },
+                    )
+                },
+                isError = !nameValid,
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth().focusRequester(focusRequester),
+            )
+            Spacer(Modifier.height(6.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                FilledTonalButton(
+                    onClick = {
+                        val normalized = PhoneBeaconProtocol.normalizeDeviceName(nameInput)
+                        onDeviceNameSave(normalized)
+                        nameInput = normalized
+                        editingName = false
+                        focusManager.clearFocus()
+                        keyboardController?.hide()
+                    },
+                    enabled = nameValid && normalizedInput != deviceName,
+                ) {
+                    Text(stringResource(R.string.device_name_save))
+                }
+                Spacer(Modifier.width(8.dp))
+                TextButton(
+                    onClick = {
+                        nameInput = deviceName
+                        editingName = false
+                        focusManager.clearFocus()
+                        keyboardController?.hide()
+                    },
+                ) {
+                    Text(stringResource(R.string.device_name_cancel))
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+        }
         when {
             pairingKey == null && loadFailed -> {
                 Text(
@@ -701,6 +818,10 @@ private fun PairingCodeCard(
                                 if (showCode) R.string.pairing_code_hide else R.string.pairing_code_show,
                             ),
                         )
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    FilledTonalButton(onClick = onCopyCode) {
+                        Text(stringResource(R.string.pairing_code_copy))
                     }
                     Spacer(Modifier.width(8.dp))
                     TextButton(onClick = onRegenerate) {

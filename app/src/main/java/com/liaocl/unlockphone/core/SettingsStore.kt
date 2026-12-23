@@ -18,6 +18,7 @@ object SettingsStore {
     private const val KEY_MODE = "mode"
     private const val KEY_POWER_MODE = "power_mode"
     private const val KEY_RULES = "rules"
+    private const val KEY_DEVICE_NAME = "device_name"
     private const val KEY_VIRTUAL_MAC = "virtual_mac"
 
     @Volatile
@@ -45,6 +46,7 @@ object SettingsStore {
             mode = prefs.getString(KEY_MODE, null).toBroadcastMode(),
             powerMode = prefs.getString(KEY_POWER_MODE, null).toPowerMode(),
             rules = SettingsCodec.decodeRules(prefs.getString(KEY_RULES, null)),
+            deviceName = PhoneBeaconProtocol.normalizeDeviceName(prefs.getString(KEY_DEVICE_NAME, null)),
             virtualMac = mac,
         )
         initialized = true
@@ -67,6 +69,7 @@ object SettingsStore {
             putString(KEY_MODE, next.mode.name)
             putString(KEY_POWER_MODE, next.powerMode.name)
             putString(KEY_RULES, SettingsCodec.encodeRules(next.rules))
+            putString(KEY_DEVICE_NAME, PhoneBeaconProtocol.normalizeDeviceName(next.deviceName))
         }
         return next
     }

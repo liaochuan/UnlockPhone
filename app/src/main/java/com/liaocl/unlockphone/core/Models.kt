@@ -38,6 +38,8 @@ data class AppSettings(
     val mode: BroadcastMode = BroadcastMode.ALWAYS,
     val powerMode: PowerMode = PowerMode.LOW_POWER,
     val rules: List<ScheduleRule> = emptyList(),
+    /** 手机端设置的设备名称，在 Windows 扫描列表中显示（UTF-8 最多 20 字节）。 */
+    val deviceName: String = PhoneBeaconProtocol.DEFAULT_DEVICE_NAME,
     /**
      * 已弃用：仅保留用于兼容解码旧版 SharedPreferences 中的虚拟地址（legacy USP1）。
      * 新功能不要读取或展示该字段；配对认证使用 [BeaconKeyStore] 的密钥，不再使用虚拟地址。

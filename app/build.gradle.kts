@@ -5,8 +5,8 @@ plugins {
     alias(libs.plugins.kotlin.compose)
 }
 
-val appVersionCode = 3
-val appVersionNameValue = "1.1.0"
+val appVersionCode = 4
+val appVersionNameValue = "1.2.0"
 
 fun envValue(name: String): String? =
     System.getenv(name)?.trim()?.takeIf { it.isNotEmpty() }

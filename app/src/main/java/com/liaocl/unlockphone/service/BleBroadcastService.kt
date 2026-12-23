@@ -192,8 +192,9 @@ class BleBroadcastService : Service() {
         val slot = PhoneBeaconProtocol.slotAt(now)
         val payload = PhoneBeaconProtocol.payload(key, slot)
         val powerMode = settings.powerMode
+        val deviceName = PhoneBeaconProtocol.normalizeDeviceName(settings.deviceName)
 
-        if (advertiser.isAdvertisingFor(payload, powerMode, slot)) {
+        if (advertiser.isAdvertisingFor(payload, deviceName, powerMode, slot)) {
             lastError = null
             activeSlot = slot
             activePowerMode = powerMode
@@ -218,7 +219,7 @@ class BleBroadcastService : Service() {
             }
             activePowerMode = powerMode
             activeSlot = slot
-            advertiser.start(payload, powerMode, slot)
+            advertiser.start(payload, deviceName, powerMode, slot)
             return
         }
         if (lastStartAttemptElapsed != 0L && elapsed - lastStartAttemptElapsed < START_RETRY_INTERVAL_MS) return
@@ -230,7 +231,7 @@ class BleBroadcastService : Service() {
         }
         activePowerMode = powerMode
         activeSlot = slot
-        advertiser.start(payload, powerMode, slot)
+        advertiser.start(payload, deviceName, powerMode, slot)
     }
 
     /** 在下一个时间片边界 + 50ms 刷新载荷；每次重新读取当前密钥，密钥失效或变化时交给 [reconcile]。 */
@@ -253,8 +254,9 @@ class BleBroadcastService : Service() {
         val now = System.currentTimeMillis()
         val slot = PhoneBeaconProtocol.slotAt(now)
         val powerMode = settings.powerMode
+        val deviceName = PhoneBeaconProtocol.normalizeDeviceName(settings.deviceName)
         val payload = PhoneBeaconProtocol.payload(key, slot)
-        if (advertiser.isAdvertisingFor(payload, powerMode, slot)) {
+        if (advertiser.isAdvertisingFor(payload, deviceName, powerMode, slot)) {
             activeSlot = slot
             activePowerMode = powerMode
             return
@@ -272,7 +274,7 @@ class BleBroadcastService : Service() {
         activeSlot = slot
         activePowerMode = powerMode
         // 内部 stop/start；旧实例回调会被忽略，不在这里改通知或 UI 状态。
-        advertiser.start(payload, powerMode, slot)
+        advertiser.start(payload, deviceName, powerMode, slot)
     }
 
     private fun ensureSlotRefreshJob() {

@@ -197,4 +197,29 @@ class PhoneBeaconProtocolTest {
         assertFalse(first.contentEquals(next))
         assertEquals(PhoneBeaconProtocol.PAYLOAD_LENGTH, next.size)
     }
+
+    @Test
+    fun `device name payload is USPN plus UTF-8 bounded to 20 bytes`() {
+        assertArrayEquals(
+            byteArrayOf(0x55, 0x53, 0x50, 0x4E, 0x54, 0x65, 0x73, 0x74, 0x20, 0x50, 0x68, 0x6F, 0x6E, 0x65),
+            PhoneBeaconProtocol.deviceNamePayload("Test Phone"),
+        )
+        assertEquals("解锁广播", PhoneBeaconProtocol.normalizeDeviceName(null))
+        assertEquals("解锁广播", PhoneBeaconProtocol.normalizeDeviceName("   "))
+        assertEquals("我的手机", PhoneBeaconProtocol.parseDeviceName(PhoneBeaconProtocol.deviceNamePayload(" 我的手机 ")))
+        val longAscii = PhoneBeaconProtocol.normalizeDeviceName("1234567890123456789012345")
+        assertEquals(20, PhoneBeaconProtocol.deviceNameByteCount(longAscii))
+        assertEquals("12345678901234567890", longAscii)
+        val longChinese = PhoneBeaconProtocol.normalizeDeviceName("中文设备名称超过二十字节长度测试")
+        assertTrue(PhoneBeaconProtocol.deviceNameByteCount(longChinese) in 1..20)
+        assertEquals(longChinese, PhoneBeaconProtocol.parseDeviceName(PhoneBeaconProtocol.deviceNamePayload(longChinese)))
+        assertTrue(PhoneBeaconProtocol.isValidDeviceName("我的手机"))
+        assertFalse(PhoneBeaconProtocol.isValidDeviceName(""))
+        assertFalse(PhoneBeaconProtocol.isValidDeviceName("123456789012345678901"))
+        assertNull(PhoneBeaconProtocol.parseDeviceName(null))
+        assertNull(PhoneBeaconProtocol.parseDeviceName(ByteArray(0)))
+        assertNull(PhoneBeaconProtocol.parseDeviceName(PhoneBeaconProtocol.NAME_MAGIC))
+        assertNull(PhoneBeaconProtocol.parseDeviceName(ByteArray(4) + "name".toByteArray()))
+        assertNull(PhoneBeaconProtocol.parseDeviceName(PhoneBeaconProtocol.NAME_MAGIC + ByteArray(21) { 0x41 }))
+    }
 }

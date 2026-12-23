@@ -20,9 +20,13 @@ object PhoneBeaconProtocol {
     const val COMPANY_ID = 0xFFFF
     const val SLOT_SECONDS = 5L
     const val PAYLOAD_LENGTH = 22
+    /** 手机端设置的设备名称最多 20 字节 UTF-8，放入 scan response 的 USPN 载荷。 */
+    const val DEVICE_NAME_MAX_BYTES = 20
+    const val DEFAULT_DEVICE_NAME = "解锁广播"
     /** 时间片刷新余量：在整 5 秒边界之后稍候再切换载荷，避免边界竞争。 */
     const val SLOT_REFRESH_MARGIN_MILLIS = 50L
     val MAGIC: ByteArray = byteArrayOf(0x55, 0x53, 0x50, 0x32) // "USP2"
+    val NAME_MAGIC: ByteArray = byteArrayOf(0x55, 0x53, 0x50, 0x4E) // "USPN"
 
     private const val KEY_SIZE = 16
     private const val SLOT_MILLIS = SLOT_SECONDS * 1000L
@@ -34,6 +38,7 @@ object PhoneBeaconProtocol {
     private const val ID_DOMAIN = "UnlockPhone-v2-id"
     private const val TAG_DOMAIN = "UnlockPhone-v2-tag"
     private val MAGIC_BYTES = MAGIC.copyOf()
+    private val NAME_MAGIC_BYTES = NAME_MAGIC.copyOf()
     private val ID_DOMAIN_BYTES = ID_DOMAIN.toByteArray(Charsets.US_ASCII)
     private val TAG_DOMAIN_BYTES = TAG_DOMAIN.toByteArray(Charsets.US_ASCII)
     private val KEY_ID_DOMAIN_BYTES = KEY_ID_DOMAIN.toByteArray(Charsets.US_ASCII)
@@ -48,6 +53,56 @@ object PhoneBeaconProtocol {
     /** 距离下一次刷新广播载荷的延迟：下一时间片边界 + [SLOT_REFRESH_MARGIN_MILLIS]。 */
     fun nextSlotRefreshDelayMillis(epochMillis: Long): Long =
         nextSlotDelayMillis(epochMillis) + SLOT_REFRESH_MARGIN_MILLIS
+
+    /** 去除首尾空白；空值回退默认名称；超过 20 字节时按 Unicode 码点截断，不切坏 UTF-8。 */
+    fun normalizeDeviceName(raw: String?): String {
+        val trimmed = raw?.trim().orEmpty()
+        if (trimmed.isEmpty()) return DEFAULT_DEVICE_NAME
+        if (trimmed.toByteArray(Charsets.UTF_8).size <= DEVICE_NAME_MAX_BYTES) return trimmed
+        val builder = StringBuilder()
+        var bytesUsed = 0
+        var index = 0
+        while (index < trimmed.length) {
+            val codePoint = trimmed.codePointAt(index)
+            val piece = String(Character.toChars(codePoint))
+            val pieceBytes = piece.toByteArray(Charsets.UTF_8).size
+            if (bytesUsed + pieceBytes > DEVICE_NAME_MAX_BYTES) break
+            builder.append(piece)
+            bytesUsed += pieceBytes
+            index += Character.charCount(codePoint)
+        }
+        val truncated = builder.toString().trim()
+        return truncated.ifEmpty { DEFAULT_DEVICE_NAME }
+    }
+
+    fun isValidDeviceName(raw: String?): Boolean {
+        val trimmed = raw?.trim().orEmpty()
+        if (trimmed.isEmpty()) return false
+        val length = trimmed.toByteArray(Charsets.UTF_8).size
+        return length in 1..DEVICE_NAME_MAX_BYTES
+    }
+
+    fun deviceNameByteCount(raw: String?): Int =
+        raw?.trim().orEmpty().toByteArray(Charsets.UTF_8).size
+
+    /** scan response 的 Manufacturer Data 载荷：`USPN` + UTF-8 设备名（最多 20 字节）。 */
+    fun deviceNamePayload(raw: String?): ByteArray =
+        NAME_MAGIC_BYTES + normalizeDeviceName(raw).toByteArray(Charsets.UTF_8)
+
+    /** 解析 `USPN` 载荷；magic/长度/UTF-8 不合法返回 null。 */
+    fun parseDeviceName(payload: ByteArray?): String? {
+        if (payload == null || payload.size <= NAME_MAGIC_BYTES.size ||
+            payload.size > NAME_MAGIC_BYTES.size + DEVICE_NAME_MAX_BYTES) return null
+        for (i in NAME_MAGIC_BYTES.indices) {
+            if (payload[i] != NAME_MAGIC_BYTES[i]) return null
+        }
+        val rawBytes = payload.copyOfRange(NAME_MAGIC_BYTES.size, payload.size)
+        val text = String(rawBytes, Charsets.UTF_8)
+        if (!rawBytes.contentEquals(text.toByteArray(Charsets.UTF_8))) return null
+        val trimmed = text.trim()
+        if (trimmed.isEmpty()) return null
+        return trimmed
+    }
 
     fun payload(key: ByteArray, slot: Long): ByteArray {
         require(key.size == KEY_SIZE) { "Pairing key must be 16 bytes" }
