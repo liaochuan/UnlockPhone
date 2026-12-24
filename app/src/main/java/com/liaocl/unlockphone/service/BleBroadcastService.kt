@@ -13,6 +13,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.os.IBinder
+import android.os.PowerManager
 import android.os.SystemClock
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
@@ -21,6 +22,7 @@ import com.liaocl.unlockphone.R
 import com.liaocl.unlockphone.core.AppSettings
 import com.liaocl.unlockphone.core.BeaconKeyStore
 import com.liaocl.unlockphone.core.BroadcastMode
+import com.liaocl.unlockphone.core.BroadcastWakeLockCoordinator
 import com.liaocl.unlockphone.core.PhoneBeaconProtocol
 import com.liaocl.unlockphone.core.PowerMode
 import com.liaocl.unlockphone.core.ScheduleEngine
@@ -56,6 +58,11 @@ class BleBroadcastService : Service() {
     private var lastStartAttemptElapsed = 0L
     private var lastNotificationText: String? = null
     private var destroyed = false
+    private var broadcastWakeLock: PowerManager.WakeLock? = null
+    private val wakeLockCoordinator = BroadcastWakeLockCoordinator(
+        acquire = ::acquireBroadcastWakeLock,
+        release = ::releaseBroadcastWakeLock,
+    )
 
     override fun onCreate() {
         super.onCreate()
@@ -122,6 +129,7 @@ class BleBroadcastService : Service() {
     override fun onDestroy() {
         destroyed = true
         cancelSlotRefresh()
+        syncWakeLock(false)
         runCatching { advertiser.stop() }
         tickerJob?.cancel()
         bluetoothReceiver?.let { receiver -> runCatching { unregisterReceiver(receiver) } }
@@ -202,6 +210,7 @@ class BleBroadcastService : Service() {
             BroadcastRuntime.update {
                 it.copy(serviceRunning = true, advertising = true, message = "正在广播", lastError = null)
             }
+            syncWakeLock(true)
             ensureSlotRefreshJob()
             return
         }
@@ -219,6 +228,7 @@ class BleBroadcastService : Service() {
             }
             activePowerMode = powerMode
             activeSlot = slot
+            syncWakeLock(true)
             advertiser.start(payload, deviceName, powerMode, slot)
             return
         }
@@ -231,6 +241,7 @@ class BleBroadcastService : Service() {
         }
         activePowerMode = powerMode
         activeSlot = slot
+        syncWakeLock(true)
         advertiser.start(payload, deviceName, powerMode, slot)
     }
 
@@ -296,8 +307,40 @@ class BleBroadcastService : Service() {
     private fun stopAdvertising() {
         cancelSlotRefresh()
         advertiser.stop()
+        syncWakeLock(false)
         activeSlot = null
         activePowerMode = null
+    }
+
+    /**
+     * 广播期间持有 PARTIAL_WAKE_LOCK：息屏/后台时 CPU 休眠会挂起主线程 delay，
+     * 导致 USP2 时间片载荷过期而被电脑拒收。释放逻辑由 BroadcastWakeLockCoordinator 保证幂等。
+     */
+    private fun syncWakeLock(shouldHold: Boolean) {
+        try {
+            wakeLockCoordinator.sync(shouldHold)
+        } catch (e: Exception) {
+            // 获取失败不阻断广播；协调器保持未持有状态，下次 reconcile 会重试。
+            runCatching { broadcastWakeLock?.takeIf { it.isHeld }?.release() }
+            broadcastWakeLock = null
+        }
+    }
+
+    @SuppressLint("WakelockTimeout") // 广播期间必须持续持有；stopAdvertising/onDestroy 会释放。
+    private fun acquireBroadcastWakeLock() {
+        if (broadcastWakeLock?.isHeld == true) return
+        val manager = getSystemService(PowerManager::class.java)
+            ?: throw IllegalStateException("PowerManager unavailable")
+        val lock = manager.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, WAKE_LOCK_TAG)
+        lock.setReferenceCounted(false)
+        lock.acquire()
+        broadcastWakeLock = lock
+    }
+
+    private fun releaseBroadcastWakeLock() {
+        val lock = broadcastWakeLock
+        broadcastWakeLock = null
+        if (lock != null) runCatching { if (lock.isHeld) lock.release() }
     }
 
     private fun shouldWaitOutsideWindow(settings: AppSettings): Boolean =
@@ -307,6 +350,7 @@ class BleBroadcastService : Service() {
 
     private fun handleAdvertiserError(message: String) {
         cancelSlotRefresh()
+        syncWakeLock(false)
         activeSlot = null
         activePowerMode = null
         lastError = message
@@ -324,6 +368,7 @@ class BleBroadcastService : Service() {
             return
         }
         cancelSlotRefresh()
+        syncWakeLock(false)
         activeSlot = null
         activePowerMode = null
         BroadcastRuntime.update { it.copy(advertising = false) }
@@ -385,6 +430,7 @@ class BleBroadcastService : Service() {
     }
 
     companion object {
+        private const val WAKE_LOCK_TAG = "UnlockPhone:broadcast"
         private const val CHANNEL_ID = "broadcast_status_v2"
         private const val LEGACY_CHANNEL_ID = "broadcast_status"
         private const val NOTIFICATION_ID = 2001

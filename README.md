@@ -4,7 +4,7 @@ Android BLE 广播应用：手机按设定时段发送广播，电脑端 [Unlock
 
 - 应用名：**解锁广播**
 - 包名：`com.liaocl.unlockphone`
-- 当前版本：`1.2.0`（`versionCode 4`）
+- 当前版本：`1.2.1`（`versionCode 5`）
 - 支持系统：Android 8.0（API 26）及以上
 
 ## 功能
@@ -115,7 +115,7 @@ Company ID：`0xFFFF`，Manufacturer Data 载荷 22 字节：
 
 调度与后台：
 
-- 全天模式或处于广播时段内：前台服务运行并广播；时间段外不广播，授予精确闹钟权限后停止前台服务，仅保留切换闹钟。
+- 全天模式或处于广播时段内：前台服务运行并广播，广播期间持有 `PARTIAL_WAKE_LOCK` 保证息屏/后台休眠时 5 秒时间片刷新与看门狗照常执行，停止广播或服务销毁时释放；时间段外不广播，授予精确闹钟权限后停止前台服务，仅保留切换闹钟。
 - 按时间段、**未授予**精确闹钟权限：退化为时段外保持前台服务待机（不广播），由服务内 10 秒看门狗按时切换；但 Android 12+ 的非精确闹钟不能在后台拉起已被系统清理的前台服务，此时需重新打开应用或授予精确闹钟权限。手机深度休眠时切换也可能延迟。
 - 授予「闹钟和提醒」权限后，系统在权限可用状态变化时会通知应用重排闹钟 / 同步服务；若之后撤销权限，系统可能强制停止应用并取消闹钟，需要重新打开应用（或等待开机 / 系统时间变化）恢复。
 - 每 10 秒看门狗：蓝牙重新打开后自动恢复；广播被系统停止后自动重启（启动失败至少间隔 15 秒重试）。
@@ -130,6 +130,7 @@ Company ID：`0xFFFF`，Manufacturer Data 载荷 22 字节：
 | `BLUETOOTH`、`BLUETOOTH_ADMIN`（≤ Android 11，安装时） | 旧系统蓝牙广播 |
 | `POST_NOTIFICATIONS`（Android 13+ 运行时，可选） | 显示前台服务常驻通知；拒绝不影响广播 |
 | `FOREGROUND_SERVICE`、`FOREGROUND_SERVICE_CONNECTED_DEVICE` | `connectedDevice` 类型前台服务 |
+| `WAKE_LOCK` | 仅广播期间持有 `PARTIAL_WAKE_LOCK`，防止 CPU 休眠挂起 5 秒时间片刷新；停止广播/服务销毁即释放 |
 | `RECEIVE_BOOT_COMPLETED` | 开机后恢复时段调度 |
 | `SCHEDULE_EXACT_ALARM`（特殊权限，手动授予） | 时段边界准时切换；未授予时走待机降级 |
 
@@ -140,7 +141,7 @@ Company ID：`0xFFFF`，Manufacturer Data 载荷 22 字节：
 环境要求：JDK 17+、Android SDK；工具链为 Gradle 9.7.1 wrapper、AGP 9.4.1、Kotlin 2.4.20、compileSdk 37 / targetSdk 36 / minSdk 26、build-tools 36.1.0。打包脚本通过本地忽略的 `package.local.json` 指定 JDK、Android SDK 与签名配置。
 
 ```powershell
-# JVM 单元测试（当前 71 个）
+# JVM 单元测试（当前 73 个）
 .\gradlew.bat :app:testDebugUnitTest --console=plain
 
 # Debug APK（全部 ABI，供模拟器 / 测试）
@@ -170,7 +171,7 @@ Company ID：`0xFFFF`，Manufacturer Data 载荷 22 字节：
 - 必填字段：`androidHome`、`javaHome`、`storeFile`、`keyAlias`、`storePassword`、`keyPassword`；可选 `storeType`（默认 `PKCS12`）。
 - 脚本通过环境变量向 Gradle 传递签名信息，口令不会打印或出现在命令行参数中；退出时恢复环境变量。
 - Release 默认只包含 `arm64-v8a`；脚本校验 APK 内 `lib/<abi>/` 集合与请求 ABI 完全一致，并使用 `apksigner` 验签，失败时不会覆盖已有有效产物。
-- 产物：`dist\UnlockPhone-<versionName>-<abi>.apk`，默认 `dist\UnlockPhone-1.2.0-arm64-v8a.apk`，脚本输出路径、版本、ABI、大小与 SHA256。
+- 产物：`dist\UnlockPhone-<versionName>-<abi>.apk`，默认 `dist\UnlockPhone-1.2.1-arm64-v8a.apk`，脚本输出路径、版本、ABI、大小与 SHA256。
 - 直接执行 `.\gradlew.bat :app:assembleRelease` 且未设置 `RELEASE_*` 环境变量时生成未签名 APK；正式打包请使用 `package.ps1`。
 - 更完整的构建、签名与安全约定见 `AGENTS.md`。
 

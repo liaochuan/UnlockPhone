@@ -65,6 +65,7 @@ class PhoneAdvertiser(
         if (isAdvertising && currentSet != null && activePowerMode == powerMode) {
             try {
                 // 仅载荷/名称/时间片变化时就地更新，避免 stop/start 改变 BLE 广播地址。
+                // Android 这两个方法返回 void（无失败返回值），抛异常时回退到停止后重启广播。
                 currentSet.setAdvertisingData(advertiseData)
                 currentSet.setScanResponseData(scanResponse)
                 activePayload = payload.copyOf()
